@@ -150,7 +150,7 @@ add_library(libshuriken OBJECT
   src/real_command_runner.cc
   src/shuriken_cas.cc
   src/shuriken_graph_cache.cc
-  src/shuriken_lz4.cc
+  src/shuriken_rans.cc
   src/shuriken_scheduler.cc
   src/shuriken_simd.cc
   src/shuriken_trace.cc

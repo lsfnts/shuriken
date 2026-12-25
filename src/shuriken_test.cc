@@ -1,8 +1,8 @@
 // Shuriken: Zero-dependency unit test suite (Pass 1 + Pass 2).
 // Verifies SIMD cross-ISA parity (ToLowerAscii, IsFastCanonicalRelativePath,
 // FindByte, CountByte, FindAnyByte4, ContentHash128, ParseUint64Fast/Hex64Fast),
-// parallel StatBatch, LZ4-class block codec, ContentDigestLog + PreHashFiles,
-// LocalActionCache (raw, LZ4-compressed, hardlink), binary .shuriken_graph
+// parallel StatBatch, cascading branchless rANS codec, ContentDigestLog + PreHashFiles,
+// LocalActionCache (raw, rANS-compressed, hardlink), binary .shuriken_graph
 // snapshot roundtrip & invalidation, memory-pressure scheduler, fan-out
 // tie-breaking, BuildLog, BuildTracer, per-rule AnalyzeBuild, and -t audit.
 
@@ -21,7 +21,7 @@
 #include "manifest_parser.h"
 #include "shuriken_cas.h"
 #include "shuriken_graph_cache.h"
-#include "shuriken_lz4.h"
+#include "shuriken_rans.h"
 #include "shuriken_scheduler.h"
 #include "shuriken_simd.h"
 #include "shuriken_trace.h"
@@ -200,24 +200,45 @@ void TestParallelStatBatch() {
   ++g_passed;
 }
 
-void TestLz4Codec() {
-  // 1. Highly compressible structured text (simulating .obj / .d / JSON)
+void TestRansCodec() {
+  // 1. Structured text with non-multiple-of-16 length (exercises tail + multi-block)
   std::string text;
-  for (int i = 0; i < 400; ++i) {
+  for (int i = 0; i < 1600; ++i) {
     text += "build obj/module_" + std::to_string(i % 16) +
             ".o: cxx src/module_" + std::to_string(i % 16) + ".cc\n";
   }
-  std::string comp, decomp;
-  CHECK(shuriken::lz4::CompressWithHeader(text.data(), text.size(), &comp));
-  CHECK(shuriken::lz4::IsCompressedBlob(comp.data(), comp.size()));
-  CHECK(comp.size() < text.size() / 4);
-  CHECK(shuriken::lz4::DecompressWithHeader(comp.data(), comp.size(), &decomp));
-  CHECK(decomp == text);
+  text += "tail_13_bytes";
+  std::string comp_simd, comp_scalar, decomp;
+  CHECK(shuriken::rans::CompressWithHeader(text.data(), text.size(), &comp_simd));
+  CHECK(shuriken::rans::IsCompressedBlob(comp_simd.data(), comp_simd.size()));
+  CHECK(comp_simd.size() < text.size() * 65 / 100);
 
-  // 2. Overlapping match (RLE-like pattern, offset < match_len)
+  // Cross-ISA bit-exactness: active SIMD tier must produce byte-identical stream to Scalar
+  CHECK(shuriken::rans::CompressWithHeaderTier(text.data(), text.size(), &comp_scalar,
+                                               shuriken::simd::IsaTier::Scalar));
+  CHECK(comp_simd == comp_scalar);
+
+  // Decode with active SIMD tier AND Scalar AND SSE4.2 (if supported)
+  CHECK(shuriken::rans::DecompressWithHeader(comp_simd.data(), comp_simd.size(), &decomp));
+  CHECK(decomp == text);
+  CHECK(shuriken::rans::DecompressWithHeaderTier(comp_simd.data(), comp_simd.size(), &decomp,
+                                                 shuriken::simd::IsaTier::Scalar));
+  CHECK(decomp == text);
+  if (shuriken::simd::ActiveIsaTier() >= shuriken::simd::IsaTier::SSE42) {
+    std::string comp_sse;
+    CHECK(shuriken::rans::CompressWithHeaderTier(text.data(), text.size(), &comp_sse,
+                                                 shuriken::simd::IsaTier::SSE42));
+    CHECK(comp_sse == comp_scalar);
+    CHECK(shuriken::rans::DecompressWithHeaderTier(comp_simd.data(), comp_simd.size(), &decomp,
+                                                   shuriken::simd::IsaTier::SSE42));
+    CHECK(decomp == text);
+  }
+
+  // 2. Constant/single-symbol fast path
   std::string rle(10000, 'A');
-  CHECK(shuriken::lz4::CompressWithHeader(rle.data(), rle.size(), &comp));
-  CHECK(shuriken::lz4::DecompressWithHeader(comp.data(), comp.size(), &decomp));
+  CHECK(shuriken::rans::CompressWithHeader(rle.data(), rle.size(), &comp_simd));
+  CHECK(comp_simd.size() < 64);
+  CHECK(shuriken::rans::DecompressWithHeader(comp_simd.data(), comp_simd.size(), &decomp));
   CHECK(decomp == rle);
 
   // 3. Incompressible pseudo-random data -> fast abort returns false
@@ -227,7 +248,7 @@ void TestLz4Codec() {
     x ^= x >> 12; x ^= x << 25; x ^= x >> 27;
     c = static_cast<char>((x * 2685821657736338717ULL) >> 56);
   }
-  CHECK(!shuriken::lz4::CompressWithHeader(rnd.data(), rnd.size(), &comp));
+  CHECK(!shuriken::rans::CompressWithHeader(rnd.data(), rnd.size(), &comp_simd));
   ++g_passed;
 }
 
@@ -449,7 +470,7 @@ int main() {
   TestSimdCrossIsaParity();
   TestCanonicalizePathFastPath();
   TestParallelStatBatch();
-  TestLz4Codec();
+  TestRansCodec();
   TestContentDigestLogAndPreHash();
   TestLocalActionCacheCompressedAndHardlink();
   TestBinaryGraphSnapshotRoundtrip();

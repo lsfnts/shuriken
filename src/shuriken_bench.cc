@@ -1,5 +1,5 @@
 // Shuriken: Microbenchmark suite (Pass 1 + Pass 2).
-// Measures SIMD vs Scalar throughput, LZ4 codec throughput, parallel StatBatch,
+// Measures SIMD vs Scalar throughput, cascading branchless rANS throughput, parallel StatBatch,
 // parallel PreHashFiles, and binary .shuriken_graph snapshot vs ManifestParser.
 
 #include <chrono>
@@ -13,7 +13,7 @@
 #include "manifest_parser.h"
 #include "shuriken_cas.h"
 #include "shuriken_graph_cache.h"
-#include "shuriken_lz4.h"
+#include "shuriken_rans.h"
 #include "shuriken_simd.h"
 #include "state.h"
 
@@ -110,34 +110,45 @@ int main() {
     (void)sink;
   }
 
-  // 4. Built-in LZ4-class CAS Blob Codec (16 MiB structured text x 8 = 128 MiB)
+  // 4. Cascading Branchless 16-way rANS Codec (8 MiB structured text x 4 = 32 MiB)
   {
     std::string raw;
-    raw.reserve(16 * 1024 * 1024);
-    for (int i = 0; raw.size() < 16 * 1024 * 1024; ++i) {
+    raw.reserve(8 * 1024 * 1024);
+    for (int i = 0; raw.size() < 8 * 1024 * 1024; ++i) {
       raw += "build obj/sub_" + std::to_string(i % 64) + "/unit_" +
              std::to_string(i % 256) + ".o: cxx src/sub_" +
              std::to_string(i % 64) + "/unit_" + std::to_string(i % 256) + ".cc\n";
     }
     std::string comp, decomp;
-    constexpr int kIters = 8;
+    constexpr int kIters = 4;
 
     auto t0 = Clock::now();
     for (int i = 0; i < kIters; ++i)
-      shuriken::lz4::CompressWithHeader(raw.data(), raw.size(), &comp);
+      shuriken::rans::CompressWithHeaderTier(raw.data(), raw.size(), &comp,
+                                             shuriken::simd::IsaTier::Scalar);
     auto t1 = Clock::now();
-
-    auto t2 = Clock::now();
     for (int i = 0; i < kIters; ++i)
-      shuriken::lz4::DecompressWithHeader(comp.data(), comp.size(), &decomp);
-    auto t3 = Clock::now();
+      shuriken::rans::CompressWithHeader(raw.data(), raw.size(), &comp);
+    auto t2 = Clock::now();
 
-    double c_ms = ElapsedMs(t0, t1), d_ms = ElapsedMs(t2, t3);
-    double gb = (static_cast<double>(raw.size()) * kIters) / (1024.0 * 1024.0 * 1024.0);
-    printf("4. Built-in LZ4-class Codec (128 MiB, ratio %.1f%%):\n",
+    auto t3 = Clock::now();
+    for (int i = 0; i < kIters; ++i)
+      shuriken::rans::DecompressWithHeaderTier(comp.data(), comp.size(), &decomp,
+                                               shuriken::simd::IsaTier::Scalar);
+    auto t4 = Clock::now();
+    for (int i = 0; i < kIters; ++i)
+      shuriken::rans::DecompressWithHeader(comp.data(), comp.size(), &decomp);
+    auto t5 = Clock::now();
+
+    double cs_ms = ElapsedMs(t0, t1), cv_ms = ElapsedMs(t1, t2);
+    double ds_ms = ElapsedMs(t3, t4), dv_ms = ElapsedMs(t4, t5);
+    double mb = (static_cast<double>(raw.size()) * kIters) / (1024.0 * 1024.0);
+    printf("4. Cascading Branchless 16-way rANS (32 MiB, ratio %.1f%%):\n",
            100.0 * static_cast<double>(comp.size()) / static_cast<double>(raw.size()));
-    printf("   Compress:   %7.2f ms (%.2f GiB/s)\n", c_ms, gb / (c_ms / 1000.0));
-    printf("   Decompress: %7.2f ms (%.2f GiB/s)\n\n", d_ms, gb / (d_ms / 1000.0));
+    printf("   Compress Scalar: %7.2f ms (%6.1f MiB/s) | SIMD: %7.2f ms (%6.1f MiB/s) | %.2fx\n",
+           cs_ms, mb / (cs_ms / 1000.0), cv_ms, mb / (cv_ms / 1000.0), cs_ms / cv_ms);
+    printf("   Decomp   Scalar: %7.2f ms (%6.1f MiB/s) | SIMD: %7.2f ms (%6.1f MiB/s) | %.2fx\n\n",
+           ds_ms, mb / (ds_ms / 1000.0), dv_ms, mb / (dv_ms / 1000.0), ds_ms / dv_ms);
   }
 
   // 5. Parallel StatBatch vs Serial Stat (2,048 files / 64 dirs)
