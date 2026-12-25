@@ -695,11 +695,17 @@ struct EdgeEnv : public Env {
 
   EdgeEnv(const Edge* const edge, const EscapeKind escape)
       : edge_(edge), escape_in_out_(escape), recursive_(false) {}
-  virtual std::string LookupVariable(StringPiece var);
+  virtual std::string LookupVariable(StringPiece var) {
+    std::string result;
+    AppendVariable(var, &result);
+    return result;
+  }
+  virtual void AppendVariable(StringPiece var, std::string* result);
 
-  /// Given a span of Nodes, construct a list of paths suitable for a command
+  /// Given a span of Nodes, append a list of paths suitable for a command
   /// line.
-  std::string MakePathList(const Node* const* span, size_t size, char sep) const;
+  void AppendPathList(const Node* const* span, size_t size, char sep,
+                      std::string* result) const;
 
  private:
   std::vector<std::string> lookups_;
@@ -708,17 +714,18 @@ struct EdgeEnv : public Env {
   bool recursive_;
 };
 
-std::string EdgeEnv::LookupVariable(StringPiece var) {
+void EdgeEnv::AppendVariable(StringPiece var, std::string* result) {
   if (var == "in" || var == "in_newline") {
     int explicit_deps_count =
         static_cast<int>(edge_->inputs_.size() - edge_->implicit_deps_ -
                          edge_->order_only_deps_);
-    return MakePathList(edge_->inputs_.data(), explicit_deps_count,
-                        var == "in" ? ' ' : '\n');
+    return AppendPathList(edge_->inputs_.data(), explicit_deps_count,
+                          var == "in" ? ' ' : '\n', result);
   } else if (var == "out") {
     int explicit_outs_count =
         static_cast<int>(edge_->outputs_.size() - edge_->implicit_outs_);
-    return MakePathList(&edge_->outputs_[0], explicit_outs_count, ' ');
+    return AppendPathList(&edge_->outputs_[0], explicit_outs_count, ' ',
+                          result);
   }
 
   // Technical note about the lookups_ vector.
@@ -769,7 +776,7 @@ std::string EdgeEnv::LookupVariable(StringPiece var) {
     }
   }
 
-  // See notes on BindingEnv::LookupWithFallback.
+  // See notes on BindingEnv::AppendWithFallback.
   const EvalString* eval = edge_->rule_->GetBinding(var);
   bool record_varname = recursive_ && eval;
   if (record_varname)
@@ -780,32 +787,35 @@ std::string EdgeEnv::LookupVariable(StringPiece var) {
   recursive_ = true;
   // Without local bindings, env_ is the enclosing file scope, which must
   // not take precedence over the rule.
-  std::string result = !edge_->has_local_bindings_ && eval
-                           ? eval->Evaluate(this)
-                           : edge_->env_->LookupWithFallback(var, eval, this);
+  if (!edge_->has_local_bindings_ && eval)
+    eval->AppendEvaluated(this, result);
+  else
+    edge_->env_->AppendWithFallback(var, eval, this, result);
   if (record_varname)
     lookups_.pop_back();
-  return result;
 }
 
-std::string EdgeEnv::MakePathList(const Node* const* const span,
-                                  const size_t size, const char sep) const {
-  string result;
+void EdgeEnv::AppendPathList(const Node* const* const span, const size_t size,
+                             const char sep, std::string* result) const {
+  string decanonicalized;
   for (const Node* const* i = span; i != span + size; ++i) {
-    if (!result.empty())
-      result.push_back(sep);
-    const string& path = (*i)->PathDecanonicalized();
+    if (i != span)
+      result->push_back(sep);
+    const string* path = &(*i)->path();
+    if ((*i)->slash_bits()) {
+      decanonicalized = (*i)->PathDecanonicalized();
+      path = &decanonicalized;
+    }
     if (escape_in_out_ == kShellEscape) {
 #ifdef _WIN32
-      GetWin32EscapedString(path, &result);
+      GetWin32EscapedString(*path, result);
 #else
-      GetShellEscapedString(path, &result);
+      GetShellEscapedString(*path, result);
 #endif
     } else {
-      result.append(path);
+      result->append(*path);
     }
   }
-  return result;
 }
 
 std::string Edge::EvaluateCommand(const bool incl_rsp_file) const {
@@ -1092,6 +1102,7 @@ std::optional<EdgeInputsRange> ImplicitDepLoader::LoadDepsFromLog(Edge* edge,
 
   Node** nodes = deps->nodes;
   const size_t node_count = deps->node_count;
+  edge->inputs_.reserve(edge->inputs_.size() + node_count);
   const auto implicit_dep = edge->inputs_.end() - edge->order_only_deps_;
 
   edge->implicit_deps_ += static_cast<int>(node_count);

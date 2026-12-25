@@ -205,10 +205,14 @@ bool ManifestParser::ParseRule(string* err) {
   return true;
 }
 
-bool ManifestParser::ParseLet(string* key, EvalString* value, string* err) {
+bool ManifestParser::ParseLetName(string* key, string* err) {
   if (!lexer_.ReadIdent(key))
     return lexer_.Error("expected variable name", err);
-  if (!ExpectToken(Lexer::EQUALS, err))
+  return ExpectToken(Lexer::EQUALS, err);
+}
+
+bool ManifestParser::ParseLet(string* key, EvalString* value, string* err) {
+  if (!ParseLetName(key, err))
     return false;
   StringPiece plain;
   if (lexer_.ReadPlainVarValue(&plain)) {
@@ -339,11 +343,18 @@ bool ManifestParser::ParseEdge(std::string* err) {
   BindingEnv* env = has_indent_token ? new BindingEnv(env_) : env_;
   while (has_indent_token) {
     string key;
-    EvalString val;
-    if (!ParseLet(&key, &val, err))
+    if (!ParseLetName(&key, err))
       return false;
 
-    env->AddBinding(key, val.Evaluate(env_));
+    StringPiece plain;
+    if (lexer_.ReadPlainVarValue(&plain)) {
+      env->AddBinding(key, plain);
+    } else {
+      EvalString val;
+      if (!lexer_.ReadVarValue(&val, err))
+        return false;
+      env->AddBinding(key, val.Evaluate(env_));
+    }
     has_indent_token = lexer_.PeekToken(Lexer::INDENT);
   }
 

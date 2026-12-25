@@ -89,6 +89,8 @@ struct ManifestParser : public Parser {
   /// Parse various statement types.
   bool ParsePool(std::string* err);
   bool ParseRule(std::string* err);
+  /// Parse the "key =" part of a variable, or all of it.
+  bool ParseLetName(std::string* key, std::string* err);
   bool ParseLet(std::string* key, EvalString* val, std::string* err);
   bool ParseEdge(std::string* err);
   bool ParseDefault(std::string* err);
