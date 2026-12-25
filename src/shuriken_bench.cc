@@ -1,5 +1,5 @@
 // Shuriken: Microbenchmark suite (Pass 1 + Pass 2).
-// Measures SIMD vs Scalar throughput, cascading branchless rANS throughput, parallel StatBatch,
+// Measures SIMD vs Scalar throughput, rANS and LZ + rANS throughput, parallel StatBatch,
 // parallel PreHashFiles, and binary .shuriken_graph snapshot vs ManifestParser.
 
 #include <chrono>
@@ -112,40 +112,49 @@ int main() {
     (void)sink;
   }
 
-  // 4. Cascading Branchless 16-way rANS Codec (8 MiB structured text x 4 = 32 MiB)
+  // 4. rANS coder (256 KiB of structured text x 128 = 32 MiB)
   {
     std::string raw;
-    raw.reserve(8 * 1024 * 1024);
-    for (int i = 0; raw.size() < 8 * 1024 * 1024; ++i) {
+    for (int i = 0; raw.size() < 256 * 1024; ++i) {
       raw += "build obj/sub_" + std::to_string(i % 64) + "/unit_" +
              std::to_string(i % 256) + ".o: cxx src/sub_" +
              std::to_string(i % 64) + "/unit_" + std::to_string(i % 256) + ".cc\n";
     }
-    std::string comp, decomp;
-    constexpr int kIters = 4;
+    std::string comp;
+    std::vector<uint8_t> decomp;
+    constexpr int kIters = 128;
+    auto compress = [&](shuriken::simd::IsaTier tier) {
+      for (int i = 0; i < kIters; ++i) {
+        comp.clear();
+        shuriken::rans::PutStream(reinterpret_cast<const uint8_t*>(raw.data()),
+                                  raw.size(), tier, &comp);
+      }
+    };
+    auto decompress = [&](shuriken::simd::IsaTier tier) {
+      for (int i = 0; i < kIters; ++i) {
+        const auto* in = reinterpret_cast<const uint8_t*>(comp.data());
+        size_t len = 0;
+        shuriken::rans::TakeStream(&in, in + comp.size(), raw.size(), tier,
+                                   &decomp, &len);
+      }
+    };
 
     auto t0 = Clock::now();
-    for (int i = 0; i < kIters; ++i)
-      shuriken::rans::CompressWithHeaderTier(raw.data(), raw.size(), &comp,
-                                             shuriken::simd::IsaTier::Scalar);
+    compress(shuriken::simd::IsaTier::Scalar);
     auto t1 = Clock::now();
-    for (int i = 0; i < kIters; ++i)
-      shuriken::rans::CompressWithHeader(raw.data(), raw.size(), &comp);
+    compress(shuriken::simd::ActiveIsaTier());
     auto t2 = Clock::now();
 
     auto t3 = Clock::now();
-    for (int i = 0; i < kIters; ++i)
-      shuriken::rans::DecompressWithHeaderTier(comp.data(), comp.size(), &decomp,
-                                               shuriken::simd::IsaTier::Scalar);
+    decompress(shuriken::simd::IsaTier::Scalar);
     auto t4 = Clock::now();
-    for (int i = 0; i < kIters; ++i)
-      shuriken::rans::DecompressWithHeader(comp.data(), comp.size(), &decomp);
+    decompress(shuriken::simd::ActiveIsaTier());
     auto t5 = Clock::now();
 
     double cs_ms = ElapsedMs(t0, t1), cv_ms = ElapsedMs(t1, t2);
     double ds_ms = ElapsedMs(t3, t4), dv_ms = ElapsedMs(t4, t5);
     double mb = (static_cast<double>(raw.size()) * kIters) / (1024.0 * 1024.0);
-    printf("4. Cascading Branchless 16-way rANS (32 MiB, ratio %.1f%%):\n",
+    printf("4. rANS coder (32 MiB, ratio %.1f%%):\n",
            100.0 * static_cast<double>(comp.size()) / static_cast<double>(raw.size()));
     printf("   Compress Scalar: %7.2f ms (%6.1f MiB/s) | SIMD: %7.2f ms (%6.1f MiB/s) | %.2fx\n",
            cs_ms, mb / (cs_ms / 1000.0), cv_ms, mb / (cv_ms / 1000.0), cs_ms / cv_ms);

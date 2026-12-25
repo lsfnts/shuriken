@@ -1,8 +1,8 @@
 // Shuriken: Zero-dependency unit test suite (Pass 1 + Pass 2).
 // Verifies SIMD cross-ISA parity (ToLowerAscii, IsFastCanonicalRelativePath,
 // FindByte, CountByte, FindAnyByte4, ContentHash128, ParseUint64Fast/Hex64Fast),
-// parallel StatBatch, cascading branchless rANS codec, ContentDigestLog + PreHashFiles,
-// LocalActionCache (raw, rANS-compressed, hardlink), binary .shuriken_graph
+// parallel StatBatch, LZ + rANS codec, ContentDigestLog + PreHashFiles,
+// LocalActionCache (raw, compressed, hardlink), binary .shuriken_graph
 // snapshot roundtrip & invalidation, memory-pressure scheduler, fan-out
 // tie-breaking, BuildLog, BuildTracer, per-rule AnalyzeBuild, and -t audit.
 
@@ -219,84 +219,63 @@ void TestParallelStatBatch() {
 }
 
 void TestRansCodec() {
-  // 1. Structured text with non-multiple-of-16 length (exercises tail + multi-block)
+  using shuriken::simd::IsaTier;
+  auto encode = [](const std::string& data, IsaTier tier) {
+    std::string out;
+    shuriken::rans::PutStream(reinterpret_cast<const uint8_t*>(data.data()),
+                              data.size(), tier, &out);
+    return out;
+  };
+  // Every tier must write the same bytes, and read them back.
+  std::string reference;
+  auto check = [&](const std::string& data) {
+    reference = encode(data, IsaTier::Scalar);
+    CHECK(reference.size() <= data.size() + 4);
+    for (IsaTier tier : { IsaTier::Scalar, IsaTier::SSE42, IsaTier::AVX2,
+                          IsaTier::AVX512 }) {
+      if (tier > shuriken::simd::ActiveIsaTier()) continue;
+      CHECK(encode(data, tier) == reference);
+      const auto* in = reinterpret_cast<const uint8_t*>(reference.data());
+      const uint8_t* const end = in + reference.size();
+      std::vector<uint8_t> out;
+      size_t len = 0;
+      CHECK(shuriken::rans::TakeStream(&in, end, data.size(), tier, &out, &len));
+      CHECK(in == end && len == data.size());
+      CHECK(std::equal(data.begin(), data.end(), out.begin(),
+                       [](char a, uint8_t b) { return static_cast<uint8_t>(a) == b; }));
+    }
+  };
+
   std::string text;
   for (int i = 0; i < 1600; ++i) {
     text += "build obj/module_" + std::to_string(i % 16) +
             ".o: cxx src/module_" + std::to_string(i % 16) + ".cc\n";
   }
-  text += "tail_13_bytes";
-  std::string comp_simd, comp_scalar, decomp;
-  CHECK(shuriken::rans::CompressWithHeader(text.data(), text.size(), &comp_simd));
-  CHECK(shuriken::rans::IsCompressedBlob(comp_simd.data(), comp_simd.size()));
-  CHECK(comp_simd.size() < text.size() * 65 / 100);
+  check(text);
+  CHECK(reference.size() < text.size() * 65 / 100);
+  check(std::string(10000, 'A'));
+  CHECK(reference.size() < 8);
 
-  // Cross-ISA bit-exactness: active SIMD tier must produce byte-identical stream to Scalar
-  CHECK(shuriken::rans::CompressWithHeaderTier(text.data(), text.size(), &comp_scalar,
-                                               shuriken::simd::IsaTier::Scalar));
-  CHECK(comp_simd == comp_scalar);
-
-  // Decode with active SIMD tier AND Scalar AND SSE4.2 (if supported)
-  CHECK(shuriken::rans::DecompressWithHeader(comp_simd.data(), comp_simd.size(), &decomp));
-  CHECK(decomp == text);
-  CHECK(shuriken::rans::DecompressWithHeaderTier(comp_simd.data(), comp_simd.size(), &decomp,
-                                                 shuriken::simd::IsaTier::Scalar));
-  CHECK(decomp == text);
-  if (shuriken::simd::ActiveIsaTier() >= shuriken::simd::IsaTier::SSE42) {
-    std::string comp_sse;
-    CHECK(shuriken::rans::CompressWithHeaderTier(text.data(), text.size(), &comp_sse,
-                                                 shuriken::simd::IsaTier::SSE42));
-    CHECK(comp_sse == comp_scalar);
-    CHECK(shuriken::rans::DecompressWithHeaderTier(comp_simd.data(), comp_simd.size(), &decomp,
-                                                   shuriken::simd::IsaTier::SSE42));
-    CHECK(decomp == text);
-  }
-
-  // 2. Constant/single-symbol fast path
-  std::string rle(10000, 'A');
-  CHECK(shuriken::rans::CompressWithHeader(rle.data(), rle.size(), &comp_simd));
-  CHECK(comp_simd.size() < 64);
-  CHECK(shuriken::rans::DecompressWithHeader(comp_simd.data(), comp_simd.size(), &decomp));
-  CHECK(decomp == rle);
-
-  // Data dominated by one byte value, which gives it a frequency close to the
-  // maximum. Every tier must decode it, and all must agree on the encoding.
+  // From one byte that nearly always comes, which has a frequency close to the
+  // maximum, to all of them alike. The short ones have fewer lanes.
   uint64_t seed = 0x2545F4914F6CDD1DULL;
-  for (unsigned rarity : { 2u, 3u, 5u, 16u, 100u, 1000u, 4096u, 30000u }) {
-    for (size_t size : { size_t(4096), size_t(65536), size_t(200003) }) {
-      std::string skewed(size, 'A');
-      for (char& c : skewed) {
-        seed ^= seed >> 12; seed ^= seed << 25; seed ^= seed >> 27;
-        const uint64_t r = (seed * 2685821657736338717ULL) >> 32;
-        if (r % rarity == 0) c = static_cast<char>('a' + (r >> 16) % 7);
-      }
-      std::string reference;
-      CHECK(shuriken::rans::CompressWithHeaderTier(
-          skewed.data(), skewed.size(), &reference,
-          shuriken::simd::IsaTier::Scalar));
-      for (auto tier : { shuriken::simd::IsaTier::Scalar,
-                         shuriken::simd::IsaTier::SSE42,
-                         shuriken::simd::IsaTier::AVX2,
-                         shuriken::simd::IsaTier::AVX512 }) {
-        if (tier > shuriken::simd::ActiveIsaTier()) continue;
-        CHECK(shuriken::rans::CompressWithHeaderTier(
-            skewed.data(), skewed.size(), &comp_simd, tier));
-        CHECK(comp_simd == reference);
-        CHECK(shuriken::rans::DecompressWithHeaderTier(
-            reference.data(), reference.size(), &decomp, tier));
-        CHECK(decomp == skewed);
+  auto random = [&seed] {
+    seed ^= seed >> 12; seed ^= seed << 25; seed ^= seed >> 27;
+    return static_cast<uint32_t>((seed * 2685821657736338717ULL) >> 32);
+  };
+  std::vector<size_t> sizes = { 4096, 65536, 200003 };
+  for (size_t size = 0; size < 70; ++size) sizes.push_back(size);
+  for (size_t size = 500; size < 550; ++size) sizes.push_back(size);
+  for (unsigned rarity : { 1u, 2u, 3u, 5u, 16u, 100u, 1000u, 4096u, 30000u }) {
+    for (uint32_t symbols : { 2u, 7u, 256u }) {
+      for (size_t size : sizes) {
+        std::string skewed(size, 'A');
+        for (char& c : skewed)
+          if (random() % rarity == 0) c = static_cast<char>(random() % symbols);
+        check(skewed);
       }
     }
   }
-
-  // 3. Incompressible pseudo-random data -> fast abort returns false
-  std::string rnd(8192, '\0');
-  uint64_t x = 0x9E3779B97F4A7C15ULL;
-  for (char& c : rnd) {
-    x ^= x >> 12; x ^= x << 25; x ^= x >> 27;
-    c = static_cast<char>((x * 2685821657736338717ULL) >> 56);
-  }
-  CHECK(!shuriken::rans::CompressWithHeader(rnd.data(), rnd.size(), &comp_simd));
   ++g_passed;
 }
 

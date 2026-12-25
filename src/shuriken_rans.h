@@ -1,57 +1,34 @@
-// Shuriken: Zero-dependency cascading branchless 16-way interleaved rANS
-// compressor/decompressor (AVX-512BW -> AVX2 -> SSE4.2 -> Scalar)
-// for Local Content-Addressable Action Cache blobs (--cache-compress).
+// Shuriken: order-0 rANS coder for streams of bytes, the entropy stage of
+// shuriken_lz.cc. Based on lithify's rans.rs, but not compatible with it.
 
 #ifndef SHURIKEN_RANS_H_
 #define SHURIKEN_RANS_H_
 
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <string>
+#include <vector>
 
 #include "shuriken_simd.h"
 
 namespace shuriken::rans {
 
-/// Magic header for rANS-compressed CAS blobs: "SHKR" + 8-byte little-endian raw_size.
-inline constexpr char kMagic[4] = {'S', 'H', 'K', 'R'};
-inline constexpr size_t kHeaderSize = 12;
+/// Writable bytes that TakeStream() leaves after the end of a stream.
+inline constexpr size_t kSlack = 32;
 
-/// Compress a raw byte buffer using cascading branchless 16-way interleaved rANS.
-/// Appends compressed payload to `out` (clears `out` first).
-/// Returns true if compressed output is smaller than `max_output_size`
-/// (defaults to ~92% of input size); returns false if incompressible.
-bool CompressBlock(const void* src, size_t src_len, std::string* out,
-                   size_t max_output_size = 0);
+/// LEB128 numbers. TakeVarint() advances `*in`, and returns false at `end`.
+void PutVarint(uint64_t value, std::string* out);
+bool TakeVarint(const uint8_t** in, const uint8_t* end, uint64_t* value);
 
-/// Decompress a payload produced by CompressBlock into `out` (clears `out` first).
-/// `expected_raw_len` is the exact uncompressed length stored in the blob header.
-/// Returns false on corrupted or truncated input.
-bool DecompressBlock(const void* src, size_t src_len, size_t expected_raw_len,
-                     std::string* out);
+/// Append `data` in the smallest form: as it is, one repeated byte, or rANS.
+/// All tiers write the same bytes, and read those of the others.
+void PutStream(const uint8_t* data, size_t len, simd::IsaTier tier,
+               std::string* out);
 
-/// Building blocks for codecs that use rANS as their entropy stage. Both stay on
-/// the calling thread, so they may be used from within ParallelFor().
-/// EncodeStream() appends to `out`, falling back to raw storage where needed.
-/// DecodeStream() writes exactly `raw_len` bytes to `dst` and advances `*src`.
-void EncodeStream(const uint8_t* src, size_t len, std::string* out);
-bool DecodeStream(const uint8_t** src, const uint8_t* src_end, uint8_t* dst,
-                  size_t raw_len);
-
-/// Run fn(0) .. fn(count - 1) on the codec's thread pool. Must not be nested.
-void ParallelFor(size_t count, const std::function<void(size_t)>& fn);
-
-/// Convenience wrappers that include the 12-byte SHKR header.
-bool CompressWithHeader(const void* src, size_t src_len, std::string* out);
-bool IsCompressedBlob(const void* data, size_t len) noexcept;
-bool DecompressWithHeader(const void* data, size_t len, std::string* out);
-
-/// Explicit ISA-tier entry points for cross-ISA bit-exact testing & benchmarking.
-bool CompressWithHeaderTier(const void* src, size_t src_len, std::string* out,
-                            simd::IsaTier tier);
-bool DecompressWithHeaderTier(const void* data, size_t len, std::string* out,
-                              simd::IsaTier tier);
+/// Read what PutStream() wrote into the start of `out`, which grows if needed
+/// and never shrinks. Returns false if it is damaged or longer than `most`.
+bool TakeStream(const uint8_t** in, const uint8_t* end, size_t most,
+                simd::IsaTier tier, std::vector<uint8_t>* out, size_t* len);
 
 }  // namespace shuriken::rans
 
