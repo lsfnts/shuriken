@@ -327,7 +327,7 @@ void Usage(const BuildConfig& config) {
 "shuriken options:\n"
 "  --cache-dir DIR      enable local content-addressable action cache in DIR\n"
 "  --cache-readonly     read from action cache without storing new outputs\n"
-"  --cache-compress     rANS-compress compressible blobs stored in action cache\n"
+"  --cache-compress     compress (LZ + rANS) blobs stored in action cache\n"
 "  --cache-hardlink     restore raw CAS blobs via hardlinks when possible\n"
 "  --content-hash       enable content-hash early cutoff (.shuriken_digest)\n"
 "  --graph-cache        cache parsed build graph in .shuriken_graph snapshot\n"

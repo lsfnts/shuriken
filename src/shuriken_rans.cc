@@ -1,6 +1,7 @@
 // Shuriken: Zero-dependency cascading branchless 16-way interleaved rANS
 // compressor/decompressor (AVX-512BW -> AVX2 -> SSE4.2 -> Scalar)
 // with L1-hot 2-gather SoA tables, interleaved dual-vector pipelines,
+// zero-init resize_and_overwrite output, AVX2 decode table builder,
 // and persistent work-stealing multi-chunk parallelism.
 
 #include "shuriken_rans.h"
@@ -40,13 +41,13 @@ namespace {
 inline constexpr uint32_t kProbBits = 12;
 inline constexpr uint32_t kProbScale = 1u << kProbBits;        // 4096
 inline constexpr uint32_t kProbMask = kProbScale - 1u;         // 4095
-// States are kept in [kRansL, kRansL << 16) = [2^15, 2^31). They must stay below
-// 2^31: the reciprocal in EncSym is rounded up, and only exact for such states.
+// Keep states in [2^15, 2^31) so rounded-up 32-bit reciprocals are exact for
+// all freq in [1, 4095] and signed 32-bit SIMD compares need no sign-bit XOR.
 inline constexpr uint32_t kRansL = 1u << 15;                   // 32768
-// A symbol can be encoded without renormalizing if state < freq << kMaxStateShift.
-inline constexpr int kMaxStateShift = 15 - kProbBits + 16;     // 19
+inline constexpr uint32_t kMaxStateShift = 19;                 // (L >> 12) << 16
 inline constexpr size_t kNumLanes = 16;
-inline constexpr size_t kChunkSize = 65536;                    // 64 KiB independent blocks
+inline constexpr size_t kMinChunkSize = 65536;                 // 64 KiB
+inline constexpr size_t kMaxChunkSize = 262144;                // 256 KiB
 
 inline constexpr uint8_t kModeRaw = 0;
 inline constexpr uint8_t kModeConst = 1;
@@ -63,13 +64,14 @@ class RansThreadPool {
     return pool;
   }
 
+  size_t TotalThreads() const noexcept { return workers_.size() + 1; }
+
   void ParallelFor(size_t count, const std::function<void(size_t)>& fn) {
     if (count <= 1 || workers_.empty()) {
       for (size_t i = 0; i < count; ++i) fn(i);
       return;
     }
 
-    // Serialize concurrent callers cleanly; each caller's chunks run in parallel.
     std::lock_guard<std::mutex> call_lk(call_mu_);
     task_fn_ = &fn;
     task_count_ = count;
@@ -84,14 +86,12 @@ class RansThreadPool {
     }
     cv_start_.notify_all();
 
-    // Calling thread participates in work-stealing.
     while (true) {
       size_t idx = next_idx_.fetch_add(1, std::memory_order_relaxed);
       if (idx >= count) break;
       fn(idx);
     }
 
-    // Wait for all active workers to finish this batch.
     if (remaining_workers_.load(std::memory_order_acquire) > 0) {
       std::unique_lock<std::mutex> lk(done_mu_);
       cv_done_.wait(lk, [this] {
@@ -105,8 +105,7 @@ class RansThreadPool {
   RansThreadPool() {
     unsigned hw = std::thread::hardware_concurrency();
     if (hw < 2) hw = 1;
-    // Cap worker threads at hw - 1 (calling thread is the Nth worker), max 15 workers.
-    size_t n = std::min<size_t>(hw > 1 ? hw - 1 : 0, 15);
+    size_t n = std::min<size_t>(hw > 1 ? hw - 1 : 0, 23);
     workers_.reserve(n);
     for (size_t id = 0; id < n; ++id) {
       workers_.emplace_back([this, id] { WorkerLoop(id); });
@@ -172,9 +171,9 @@ class RansThreadPool {
 struct EncSym {
   uint32_t freq;       // 1..4095
   uint32_t start;      // 0..4095
-  uint32_t max_state;  // freq << kMaxStateShift
+  uint32_t max_state;  // freq << 20
   uint32_t rcp_freq;   // exact reciprocal multiplier
-  uint32_t rcp_shift;  // 31..43 (scalar), shift32 = rcp_shift - 32 (0..11 for f >= 2)
+  uint32_t rcp_shift;  // 31..43
 };
 
 // L1-hot SoA + AoS encode tables (2 KiB for SIMD 2-gather: meta + rcp).
@@ -185,31 +184,21 @@ struct EncTables {
   EncSym sym[256];
 };
 
-// Decode table entry packed into a single uint32_t (16 KiB total, L1-resident):
-//   bits 31..24: symbol (0..255)
-//   bits 23..12: bias = slot - start[sym] (0..4095)
-//   bits 11..0:  freq (1..4095)
 inline constexpr uint32_t PackDecodeEntry(uint8_t sym, uint32_t bias,
                                           uint32_t freq) noexcept {
   return (static_cast<uint32_t>(sym) << 24) | (bias << 12) | freq;
 }
 
-inline void AppendLE16(std::string& out, uint16_t v) {
-  char buf[2];
-  std::memcpy(buf, &v, 2);
-  out.append(buf, 2);
+inline void WriteLE16(uint8_t* p, uint16_t v) noexcept {
+  std::memcpy(p, &v, 2);
 }
 
-inline void AppendLE32(std::string& out, uint32_t v) {
-  char buf[4];
-  std::memcpy(buf, &v, 4);
-  out.append(buf, 4);
+inline void WriteLE32(uint8_t* p, uint32_t v) noexcept {
+  std::memcpy(p, &v, 4);
 }
 
-inline void AppendLE64(std::string& out, uint64_t v) {
-  char buf[8];
-  std::memcpy(buf, &v, 8);
-  out.append(buf, 8);
+inline void WriteLE64(uint8_t* p, uint64_t v) noexcept {
+  std::memcpy(p, &v, 8);
 }
 
 inline uint16_t ReadLE16(const uint8_t* p) noexcept {
@@ -309,11 +298,15 @@ uint32_t NormalizeFrequencies(const uint8_t* data, size_t len,
   uint32_t h3[256] = {};
 
   size_t i = 0;
-  for (; i + 4 <= len; i += 4) {
+  for (; i + 8 <= len; i += 8) {
     ++h0[data[i + 0]];
     ++h1[data[i + 1]];
     ++h2[data[i + 2]];
     ++h3[data[i + 3]];
+    ++h0[data[i + 4]];
+    ++h1[data[i + 5]];
+    ++h2[data[i + 6]];
+    ++h3[data[i + 7]];
   }
   for (; i < len; ++i)
     ++h0[data[i]];
@@ -392,8 +385,8 @@ void BuildEncodeTable(const uint16_t freqs[256], EncTables* enc) noexcept {
       sh32 = 0;
     } else if (f > 1) {
       uint32_t k = static_cast<uint32_t>(std::bit_width(f - 1u));
-      sh = 31u + k;       // 32..43
-      sh32 = sh - 32u;    // 0..11
+      sh = 31u + k;
+      sh32 = sh - 32u;
       rcp = static_cast<uint32_t>(((1ULL << sh) + f - 1u) / f);
     }
     enc->sym[s].freq = f;
@@ -407,7 +400,38 @@ void BuildEncodeTable(const uint16_t freqs[256], EncTables* enc) noexcept {
   }
 }
 
-bool BuildDecodeTable(const uint16_t freqs[256], uint32_t decode_table[kProbScale]) noexcept {
+#if SHURIKEN_RANS_X86
+SHURIKEN_RANS_AVX2
+bool BuildDecodeTableAVX2(const uint16_t freqs[256],
+                          uint32_t decode_table[kProbScale]) noexcept {
+  const __m256i v_ramp = _mm256_setr_epi32(
+      0 << 12, 1 << 12, 2 << 12, 3 << 12,
+      4 << 12, 5 << 12, 6 << 12, 7 << 12);
+  const __m256i v_step = _mm256_set1_epi32(8 << 12);
+
+  uint32_t cum = 0;
+  for (int s = 0; s < 256; ++s) {
+    uint32_t f = freqs[s];
+    if (f == 0) continue;
+    if (cum + f > kProbScale) return false;
+    const uint32_t base = (static_cast<uint32_t>(s) << 24) | f;
+    __m256i v_cur = _mm256_add_epi32(_mm256_set1_epi32(static_cast<int>(base)), v_ramp);
+    uint32_t b = 0;
+    for (; b + 8 <= f; b += 8) {
+      _mm256_storeu_si256(reinterpret_cast<__m256i*>(decode_table + cum + b), v_cur);
+      v_cur = _mm256_add_epi32(v_cur, v_step);
+    }
+    for (; b < f; ++b) {
+      decode_table[cum + b] = base | (b << 12);
+    }
+    cum += f;
+  }
+  return cum == kProbScale;
+}
+#endif
+
+bool BuildDecodeTableScalar(const uint16_t freqs[256],
+                            uint32_t decode_table[kProbScale]) noexcept {
   uint32_t cum = 0;
   for (int s = 0; s < 256; ++s) {
     uint32_t f = freqs[s];
@@ -452,20 +476,26 @@ const uint16_t* DecodeScalar16(const uint16_t* dec_ptr, const uint16_t* dec_limi
                                const uint32_t decode_table[kProbScale],
                                uint32_t states[kNumLanes],
                                uint8_t* dst, size_t n_vec) noexcept {
-  for (size_t step = 0; step < n_vec; ++step) {
-    uint8_t* row = dst + step * kNumLanes;
-    for (size_t lane = 0; lane < kNumLanes; ++lane) {
-      uint32_t s = states[lane];
-      const uint32_t entry = decode_table[s & kProbMask];
-      row[lane] = static_cast<uint8_t>(entry >> 24);
-      const uint32_t bias = (entry >> 12) & kProbMask;
-      const uint32_t freq = entry & kProbMask;
-      s = freq * (s >> kProbBits) + bias;
-      const uint32_t renorm = static_cast<uint32_t>(s < kRansL);
-      const uint16_t w = *dec_ptr;
-      s = renorm ? ((s << 16) | w) : s;
-      dec_ptr += renorm;
-      states[lane] = s;
+  size_t step = 0;
+  while (step < n_vec) {
+    const size_t avail_words = static_cast<size_t>(dec_limit - dec_ptr);
+    const size_t safe_steps = std::min(n_vec - step, avail_words / kNumLanes);
+    const size_t batch_end = step + (safe_steps > 0 ? safe_steps : 1);
+    for (; step < batch_end; ++step) {
+      uint8_t* row = dst + step * kNumLanes;
+      for (size_t lane = 0; lane < kNumLanes; ++lane) {
+        uint32_t s = states[lane];
+        const uint32_t entry = decode_table[s & kProbMask];
+        row[lane] = static_cast<uint8_t>(entry >> 24);
+        const uint32_t bias = (entry >> 12) & kProbMask;
+        const uint32_t freq = entry & kProbMask;
+        s = freq * (s >> kProbBits) + bias;
+        const uint32_t renorm = static_cast<uint32_t>(s < kRansL);
+        const uint16_t w = *dec_ptr;
+        s = renorm ? ((s << 16) | w) : s;
+        dec_ptr += renorm;
+        states[lane] = s;
+      }
     }
     if (dec_ptr > dec_limit) return nullptr;
   }
@@ -486,13 +516,11 @@ inline __m128i EncodeStepSSE42(__m128i state, const uint8_t* syms4,
   const EncSym& e2 = enc[syms4[2]];
   const EncSym& e3 = enc[syms4[3]];
 
-  const __m128i v_sign = _mm_set1_epi32(static_cast<int>(0x80000000u));
   const __m128i v_max_m1 = _mm_set_epi32(
       static_cast<int>(e3.max_state - 1u), static_cast<int>(e2.max_state - 1u),
       static_cast<int>(e1.max_state - 1u), static_cast<int>(e0.max_state - 1u));
 
-  const __m128i v_need = _mm_cmpgt_epi32(_mm_xor_si128(state, v_sign),
-                                         _mm_xor_si128(v_max_m1, v_sign));
+  const __m128i v_need = _mm_cmpgt_epi32(state, v_max_m1);
   const unsigned mask = static_cast<unsigned>(_mm_movemask_ps(_mm_castsi128_ps(v_need)));
   const __m128i shuf = _mm_load_si128(
       reinterpret_cast<const __m128i*>(kLuts.compress_right4[mask]));
@@ -550,8 +578,7 @@ SHURIKEN_RANS_SSE42
 inline __m128i DecodeStepSSE42(__m128i state, const uint32_t decode_table[kProbScale],
                                const uint16_t*& ptr, uint8_t* dst4) noexcept {
   const __m128i v_mask = _mm_set1_epi32(static_cast<int>(kProbMask));
-  const __m128i v_sign = _mm_set1_epi32(static_cast<int>(0x80000000u));
-  const __m128i v_L_bias = _mm_set1_epi32(static_cast<int>(kRansL ^ 0x80000000u));
+  const __m128i v_L = _mm_set1_epi32(static_cast<int>(kRansL));
 
   const __m128i v_slot = _mm_and_si128(state, v_mask);
   alignas(16) uint32_t sl[4];
@@ -570,7 +597,7 @@ inline __m128i DecodeStepSSE42(__m128i state, const uint32_t decode_table[kProbS
   const __m128i v_freq = _mm_and_si128(v_entry, v_mask);
   state = _mm_add_epi32(_mm_mullo_epi32(v_freq, _mm_srli_epi32(state, kProbBits)), v_bias);
 
-  const __m128i v_need = _mm_cmpgt_epi32(v_L_bias, _mm_xor_si128(state, v_sign));
+  const __m128i v_need = _mm_cmpgt_epi32(v_L, state);
   const unsigned mask = static_cast<unsigned>(_mm_movemask_ps(_mm_castsi128_ps(v_need)));
   const __m128i raw8 = _mm_loadl_epi64(reinterpret_cast<const __m128i*>(ptr));
   const __m128i words32 = _mm_shuffle_epi8(
@@ -591,12 +618,18 @@ const uint16_t* DecodeSSE42_16(const uint16_t* dec_ptr, const uint16_t* dec_limi
   __m128i s2 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(states + 8));
   __m128i s3 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(states + 12));
 
-  for (size_t step = 0; step < n_vec; ++step) {
-    uint8_t* row = dst + step * kNumLanes;
-    s0 = DecodeStepSSE42(s0, decode_table, dec_ptr, row + 0);
-    s1 = DecodeStepSSE42(s1, decode_table, dec_ptr, row + 4);
-    s2 = DecodeStepSSE42(s2, decode_table, dec_ptr, row + 8);
-    s3 = DecodeStepSSE42(s3, decode_table, dec_ptr, row + 12);
+  size_t step = 0;
+  while (step < n_vec) {
+    const size_t avail_words = static_cast<size_t>(dec_limit - dec_ptr);
+    const size_t safe_steps = std::min(n_vec - step, avail_words / kNumLanes);
+    const size_t batch_end = step + (safe_steps > 0 ? safe_steps : 1);
+    for (; step < batch_end; ++step) {
+      uint8_t* row = dst + step * kNumLanes;
+      s0 = DecodeStepSSE42(s0, decode_table, dec_ptr, row + 0);
+      s1 = DecodeStepSSE42(s1, decode_table, dec_ptr, row + 4);
+      s2 = DecodeStepSSE42(s2, decode_table, dec_ptr, row + 8);
+      s3 = DecodeStepSSE42(s3, decode_table, dec_ptr, row + 12);
+    }
     if (dec_ptr > dec_limit) return nullptr;
   }
 
@@ -608,7 +641,7 @@ const uint16_t* DecodeSSE42_16(const uint16_t* dec_ptr, const uint16_t* dec_limi
 }
 
 // ============================================================================
-// Branchless AVX2 Kernels (interleaved 2 x 8 lanes, 32-bit srlv_epi32)
+// Branchless AVX2 Kernels (fully interleaved 2 x 8 lanes)
 // ============================================================================
 
 SHURIKEN_RANS_AVX2
@@ -622,8 +655,8 @@ uint16_t* EncodeAVX2_16(const uint8_t* src, size_t n_vec,
   const __m256i v_mask12 = _mm256_set1_epi32(static_cast<int>(kProbMask));
   const __m256i v_scale = _mm256_set1_epi32(static_cast<int>(kProbScale));
   const __m256i v_one = _mm256_set1_epi32(1);
-  const __m256i v_sign = _mm256_set1_epi32(static_cast<int>(0x80000000u));
-  const __m128i v_pack16 = _mm_setr_epi8(
+  const __m256i v_pack16_256 = _mm256_setr_epi8(
+      0, 1, 4, 5, 8, 9, 12, 13, -1, -1, -1, -1, -1, -1, -1, -1,
       0, 1, 4, 5, 8, 9, 12, 13, -1, -1, -1, -1, -1, -1, -1, -1);
 
   const int* meta_ptr = reinterpret_cast<const int*>(enc.meta);
@@ -636,79 +669,67 @@ uint16_t* EncodeAVX2_16(const uint8_t* src, size_t n_vec,
     const __m256i v_sym_lo = _mm256_cvtepu8_epi32(syms16);
     const __m256i v_sym_hi = _mm256_cvtepu8_epi32(_mm_srli_si128(syms16, 8));
 
-    // Issue all 4 L1-hot gathers back-to-back to saturate load ports.
+    // Interleave all 4 L1-hot gathers back-to-back.
     const __m256i meta_hi = _mm256_i32gather_epi32(meta_ptr, v_sym_hi, 4);
     const __m256i rcp_hi = _mm256_i32gather_epi32(rcp_ptr, v_sym_hi, 4);
     const __m256i meta_lo = _mm256_i32gather_epi32(meta_ptr, v_sym_lo, 4);
     const __m256i rcp_lo = _mm256_i32gather_epi32(rcp_ptr, v_sym_lo, 4);
 
-    // --- High 8 lanes (8..15) first so words sit in ascending lane order 0..15 ---
-    {
-      const __m256i freq = _mm256_and_si256(meta_hi, v_mask12);
-      const __m256i start = _mm256_and_si256(_mm256_srli_epi32(meta_hi, 12), v_mask12);
-      const __m256i shift32 = _mm256_srli_epi32(meta_hi, 24);
-      const __m256i max_m1 = _mm256_sub_epi32(_mm256_slli_epi32(freq, kMaxStateShift), v_one);
+    // Unpack freq + renorm checks for BOTH hi and lo in parallel.
+    const __m256i freq_hi = _mm256_and_si256(meta_hi, v_mask12);
+    const __m256i freq_lo = _mm256_and_si256(meta_lo, v_mask12);
+    const __m256i max_hi = _mm256_sub_epi32(_mm256_slli_epi32(freq_hi, kMaxStateShift), v_one);
+    const __m256i max_lo = _mm256_sub_epi32(_mm256_slli_epi32(freq_lo, kMaxStateShift), v_one);
 
-      const __m256i need = _mm256_cmpgt_epi32(_mm256_xor_si256(s_hi, v_sign),
-                                              _mm256_xor_si256(max_m1, v_sign));
-      const unsigned mask = static_cast<unsigned>(
-          _mm256_movemask_ps(_mm256_castsi256_ps(need)));
+    const __m256i need_hi = _mm256_cmpgt_epi32(s_hi, max_hi);
+    const __m256i need_lo = _mm256_cmpgt_epi32(s_lo, max_lo);
+    const unsigned mask_hi = static_cast<unsigned>(
+        _mm256_movemask_ps(_mm256_castsi256_ps(need_hi)));
+    const unsigned mask_lo = static_cast<unsigned>(
+        _mm256_movemask_ps(_mm256_castsi256_ps(need_lo)));
 
-      const __m128i lo16 = _mm_unpacklo_epi64(
-          _mm_shuffle_epi8(_mm256_castsi256_si128(s_hi), v_pack16),
-          _mm_shuffle_epi8(_mm256_extracti128_si256(s_hi, 1), v_pack16));
-      const __m128i packed = _mm_shuffle_epi8(
-          lo16, _mm_load_si128(reinterpret_cast<const __m128i*>(kLuts.compress_right8[mask])));
-      _mm_storeu_si128(reinterpret_cast<__m128i*>(ptr - 8), packed);
-      ptr -= std::popcount(mask);
+    // 2-instruction AVX2 16-bit lane extraction for hi and lo.
+    const __m128i lo16_hi = _mm256_castsi256_si128(
+        _mm256_permute4x64_epi64(_mm256_shuffle_epi8(s_hi, v_pack16_256), 0xD8));
+    const __m128i lo16_lo = _mm256_castsi256_si128(
+        _mm256_permute4x64_epi64(_mm256_shuffle_epi8(s_lo, v_pack16_256), 0xD8));
 
-      s_hi = _mm256_blendv_epi8(s_hi, _mm256_srli_epi32(s_hi, 16), need);
+    // Right-aligned backward stores: hi first, then lo -> ascending lane order 0..15.
+    const __m128i packed_hi = _mm_shuffle_epi8(
+        lo16_hi, _mm_load_si128(reinterpret_cast<const __m128i*>(kLuts.compress_right8[mask_hi])));
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(ptr - 8), packed_hi);
+    ptr -= std::popcount(mask_hi);
 
-      const __m256i p_even = _mm256_mul_epu32(s_hi, rcp_hi);
-      const __m256i p_odd = _mm256_mul_epu32(
-          _mm256_srli_epi64(s_hi, 32), _mm256_srli_epi64(rcp_hi, 32));
-      const __m256i hi32 = _mm256_blend_epi32(
-          _mm256_srli_epi64(p_even, 32), p_odd, 0xAA);
-      __m256i q = _mm256_srlv_epi32(hi32, shift32);
-      q = _mm256_blendv_epi8(q, s_hi, _mm256_cmpeq_epi32(freq, v_one));
+    const __m128i packed_lo = _mm_shuffle_epi8(
+        lo16_lo, _mm_load_si128(reinterpret_cast<const __m128i*>(kLuts.compress_right8[mask_lo])));
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(ptr - 8), packed_lo);
+    ptr -= std::popcount(mask_lo);
 
-      const __m256i cmpl = _mm256_sub_epi32(v_scale, freq);
-      s_hi = _mm256_add_epi32(s_hi, _mm256_add_epi32(_mm256_mullo_epi32(q, cmpl), start));
-    }
+    s_hi = _mm256_blendv_epi8(s_hi, _mm256_srli_epi32(s_hi, 16), need_hi);
+    s_lo = _mm256_blendv_epi8(s_lo, _mm256_srli_epi32(s_lo, 16), need_lo);
 
-    // --- Low 8 lanes (0..7) ---
-    {
-      const __m256i freq = _mm256_and_si256(meta_lo, v_mask12);
-      const __m256i start = _mm256_and_si256(_mm256_srli_epi32(meta_lo, 12), v_mask12);
-      const __m256i shift32 = _mm256_srli_epi32(meta_lo, 24);
-      const __m256i max_m1 = _mm256_sub_epi32(_mm256_slli_epi32(freq, kMaxStateShift), v_one);
+    // Interleaved reciprocal multiplies + 32-bit variable shifts for hi & lo.
+    const __m256i pe_hi = _mm256_mul_epu32(s_hi, rcp_hi);
+    const __m256i pe_lo = _mm256_mul_epu32(s_lo, rcp_lo);
+    const __m256i po_hi = _mm256_mul_epu32(
+        _mm256_srli_epi64(s_hi, 32), _mm256_srli_epi64(rcp_hi, 32));
+    const __m256i po_lo = _mm256_mul_epu32(
+        _mm256_srli_epi64(s_lo, 32), _mm256_srli_epi64(rcp_lo, 32));
 
-      const __m256i need = _mm256_cmpgt_epi32(_mm256_xor_si256(s_lo, v_sign),
-                                              _mm256_xor_si256(max_m1, v_sign));
-      const unsigned mask = static_cast<unsigned>(
-          _mm256_movemask_ps(_mm256_castsi256_ps(need)));
+    const __m256i hi32_hi = _mm256_blend_epi32(_mm256_srli_epi64(pe_hi, 32), po_hi, 0xAA);
+    const __m256i hi32_lo = _mm256_blend_epi32(_mm256_srli_epi64(pe_lo, 32), po_lo, 0xAA);
 
-      const __m128i lo16 = _mm_unpacklo_epi64(
-          _mm_shuffle_epi8(_mm256_castsi256_si128(s_lo), v_pack16),
-          _mm_shuffle_epi8(_mm256_extracti128_si256(s_lo, 1), v_pack16));
-      const __m128i packed = _mm_shuffle_epi8(
-          lo16, _mm_load_si128(reinterpret_cast<const __m128i*>(kLuts.compress_right8[mask])));
-      _mm_storeu_si128(reinterpret_cast<__m128i*>(ptr - 8), packed);
-      ptr -= std::popcount(mask);
+    __m256i q_hi = _mm256_srlv_epi32(hi32_hi, _mm256_srli_epi32(meta_hi, 24));
+    __m256i q_lo = _mm256_srlv_epi32(hi32_lo, _mm256_srli_epi32(meta_lo, 24));
+    q_hi = _mm256_blendv_epi8(q_hi, s_hi, _mm256_cmpeq_epi32(freq_hi, v_one));
+    q_lo = _mm256_blendv_epi8(q_lo, s_lo, _mm256_cmpeq_epi32(freq_lo, v_one));
 
-      s_lo = _mm256_blendv_epi8(s_lo, _mm256_srli_epi32(s_lo, 16), need);
-
-      const __m256i p_even = _mm256_mul_epu32(s_lo, rcp_lo);
-      const __m256i p_odd = _mm256_mul_epu32(
-          _mm256_srli_epi64(s_lo, 32), _mm256_srli_epi64(rcp_lo, 32));
-      const __m256i hi32 = _mm256_blend_epi32(
-          _mm256_srli_epi64(p_even, 32), p_odd, 0xAA);
-      __m256i q = _mm256_srlv_epi32(hi32, shift32);
-      q = _mm256_blendv_epi8(q, s_lo, _mm256_cmpeq_epi32(freq, v_one));
-
-      const __m256i cmpl = _mm256_sub_epi32(v_scale, freq);
-      s_lo = _mm256_add_epi32(s_lo, _mm256_add_epi32(_mm256_mullo_epi32(q, cmpl), start));
-    }
+    const __m256i start_hi = _mm256_and_si256(_mm256_srli_epi32(meta_hi, 12), v_mask12);
+    const __m256i start_lo = _mm256_and_si256(_mm256_srli_epi32(meta_lo, 12), v_mask12);
+    s_hi = _mm256_add_epi32(
+        s_hi, _mm256_add_epi32(_mm256_mullo_epi32(q_hi, _mm256_sub_epi32(v_scale, freq_hi)), start_hi));
+    s_lo = _mm256_add_epi32(
+        s_lo, _mm256_add_epi32(_mm256_mullo_epi32(q_lo, _mm256_sub_epi32(v_scale, freq_lo)), start_lo));
   }
 
   _mm256_storeu_si256(reinterpret_cast<__m256i*>(states + 0), s_lo);
@@ -725,38 +746,33 @@ const uint16_t* DecodeAVX2_16(const uint16_t* dec_ptr, const uint16_t* dec_limit
   __m256i s_hi = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(states + 8));
 
   const __m256i v_mask = _mm256_set1_epi32(static_cast<int>(kProbMask));
-  const __m256i v_sign = _mm256_set1_epi32(static_cast<int>(0x80000000u));
-  const __m256i v_L_bias = _mm256_set1_epi32(static_cast<int>(kRansL ^ 0x80000000u));
-  const __m128i v_pack8 = _mm_setr_epi8(
-      3, 7, 11, 15, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1);
+  const __m256i v_L = _mm256_set1_epi32(static_cast<int>(kRansL));
+  const __m256i v_pack8_256 = _mm256_setr_epi8(
+      3, 7, 11, 15, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, 3, 7, 11, 15, -1, -1, -1, -1, -1, -1, -1, -1);
   const int* tbl_ptr = reinterpret_cast<const int*>(decode_table);
 
   size_t step = 0;
   while (step < n_vec) {
-    // Hoist bounds check: each step consumes at most 16 uint16_t words.
     const size_t avail_words = static_cast<size_t>(dec_limit - dec_ptr);
     const size_t safe_steps = std::min(n_vec - step, avail_words / kNumLanes);
-    const size_t batch = safe_steps > 0 ? safe_steps : 1;
-    const size_t batch_end = step + batch;
+    const size_t batch_end = step + (safe_steps > 0 ? safe_steps : 1);
 
     for (; step < batch_end; ++step) {
-      // Interleave both 8-lane gathers back-to-back to hide L1 gather latency.
       const __m256i e_lo = _mm256_i32gather_epi32(
           tbl_ptr, _mm256_and_si256(s_lo, v_mask), 4);
       const __m256i e_hi = _mm256_i32gather_epi32(
           tbl_ptr, _mm256_and_si256(s_hi, v_mask), 4);
 
-      // Pack all 16 decoded bytes into a single 16-byte store.
-      const __m128i b_lo = _mm_unpacklo_epi32(
-          _mm_shuffle_epi8(_mm256_castsi256_si128(e_lo), v_pack8),
-          _mm_shuffle_epi8(_mm256_extracti128_si256(e_lo, 1), v_pack8));
-      const __m128i b_hi = _mm_unpacklo_epi32(
-          _mm_shuffle_epi8(_mm256_castsi256_si128(e_hi), v_pack8),
-          _mm_shuffle_epi8(_mm256_extracti128_si256(e_hi, 1), v_pack8));
+      const __m256i sh_lo = _mm256_shuffle_epi8(e_lo, v_pack8_256);
+      const __m256i sh_hi = _mm256_shuffle_epi8(e_hi, v_pack8_256);
+      const __m128i b_lo = _mm_or_si128(_mm256_castsi256_si128(sh_lo),
+                                        _mm256_extracti128_si256(sh_lo, 1));
+      const __m128i b_hi = _mm_or_si128(_mm256_castsi256_si128(sh_hi),
+                                        _mm256_extracti128_si256(sh_hi, 1));
       _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + step * kNumLanes),
                        _mm_unpacklo_epi64(b_lo, b_hi));
 
-      // State updates for both vectors in parallel.
       s_lo = _mm256_add_epi32(
           _mm256_mullo_epi32(_mm256_and_si256(e_lo, v_mask), _mm256_srli_epi32(s_lo, kProbBits)),
           _mm256_and_si256(_mm256_srli_epi32(e_lo, 12), v_mask));
@@ -764,9 +780,8 @@ const uint16_t* DecodeAVX2_16(const uint16_t* dec_ptr, const uint16_t* dec_limit
           _mm256_mullo_epi32(_mm256_and_si256(e_hi, v_mask), _mm256_srli_epi32(s_hi, kProbBits)),
           _mm256_and_si256(_mm256_srli_epi32(e_hi, 12), v_mask));
 
-      // Branchless renorm for s_lo, then s_hi (preserving canonical wire order 0..15).
-      const __m256i need_lo = _mm256_cmpgt_epi32(v_L_bias, _mm256_xor_si256(s_lo, v_sign));
-      const __m256i need_hi = _mm256_cmpgt_epi32(v_L_bias, _mm256_xor_si256(s_hi, v_sign));
+      const __m256i need_lo = _mm256_cmpgt_epi32(v_L, s_lo);
+      const __m256i need_hi = _mm256_cmpgt_epi32(v_L, s_hi);
       const unsigned mask_lo = static_cast<unsigned>(
           _mm256_movemask_ps(_mm256_castsi256_ps(need_lo)));
       const unsigned mask_hi = static_cast<unsigned>(
@@ -861,8 +876,7 @@ const uint16_t* DecodeAVX512_16(const uint16_t* dec_ptr, const uint16_t* dec_lim
   while (step < n_vec) {
     const size_t avail_words = static_cast<size_t>(dec_limit - dec_ptr);
     const size_t safe_steps = std::min(n_vec - step, avail_words / kNumLanes);
-    const size_t batch = safe_steps > 0 ? safe_steps : 1;
-    const size_t batch_end = step + batch;
+    const size_t batch_end = step + (safe_steps > 0 ? safe_steps : 1);
 
     for (; step < batch_end; ++step) {
       const __m512i v_slot = _mm512_and_si512(state, v_mask);
@@ -893,30 +907,35 @@ const uint16_t* DecodeAVX512_16(const uint16_t* dec_ptr, const uint16_t* dec_lim
 
 #endif  // SHURIKEN_RANS_X86
 
-// Compress a single independent chunk (<= 64 KiB).
-// Chunk wire format: [mode(1)][raw_len(4)][payload_len(4)][payload(payload_len)]
-void CompressSingleChunk(const uint8_t* chunk, size_t chunk_len,
-                         simd::IsaTier tier, std::string* out) {
-  out->clear();
+// Append a single compressed chunk to `out` using zero-init resize_and_overwrite.
+void AppendCompressedChunk(const uint8_t* chunk, size_t chunk_len,
+                           simd::IsaTier tier, std::string* out) {
+  const size_t old_size = out->size();
   uint16_t freqs[256];
   uint8_t single_sym = 0;
   const uint32_t unique = NormalizeFrequencies(chunk, chunk_len, freqs, &single_sym);
 
   if (unique == 1) {
-    out->reserve(10);
-    out->push_back(static_cast<char>(kModeConst));
-    AppendLE32(*out, static_cast<uint32_t>(chunk_len));
-    AppendLE32(*out, 1u);
-    out->push_back(static_cast<char>(single_sym));
+    out->resize_and_overwrite(old_size + 10, [&](char* buf, size_t) -> size_t {
+      auto* p = reinterpret_cast<uint8_t*>(buf + old_size);
+      p[0] = kModeConst;
+      WriteLE32(p + 1, static_cast<uint32_t>(chunk_len));
+      WriteLE32(p + 5, 1u);
+      p[9] = single_sym;
+      return old_size + 10;
+    });
     return;
   }
 
   if (chunk_len < 64) {
-    out->reserve(9 + chunk_len);
-    out->push_back(static_cast<char>(kModeRaw));
-    AppendLE32(*out, static_cast<uint32_t>(chunk_len));
-    AppendLE32(*out, static_cast<uint32_t>(chunk_len));
-    out->append(reinterpret_cast<const char*>(chunk), chunk_len);
+    out->resize_and_overwrite(old_size + 9 + chunk_len, [&](char* buf, size_t) -> size_t {
+      auto* p = reinterpret_cast<uint8_t*>(buf + old_size);
+      p[0] = kModeRaw;
+      WriteLE32(p + 1, static_cast<uint32_t>(chunk_len));
+      WriteLE32(p + 5, static_cast<uint32_t>(chunk_len));
+      std::memcpy(p + 9, chunk, chunk_len);
+      return old_size + 9 + chunk_len;
+    });
     return;
   }
 
@@ -927,10 +946,9 @@ void CompressSingleChunk(const uint8_t* chunk, size_t chunk_len,
   for (size_t i = 0; i < kNumLanes; ++i)
     states[i] = kRansL;
 
-  // Thread-local scratch buffer to avoid heap allocation per chunk.
   thread_local std::vector<uint16_t> word_buf;
-  if (word_buf.size() < kChunkSize + 64)
-    word_buf.resize(kChunkSize + 64, 0);
+  if (word_buf.size() < chunk_len + 64)
+    word_buf.resize(chunk_len + 64, 0);
 
   const size_t n_vec = chunk_len / kNumLanes;
   const size_t tail_len = chunk_len % kNumLanes;
@@ -962,34 +980,49 @@ void CompressSingleChunk(const uint8_t* chunk, size_t chunk_len,
                                tail_len + num_words * 2;
 
   if (payload_bytes < chunk_len) {
-    out->reserve(9 + payload_bytes);
-    out->push_back(static_cast<char>(kModeRans16));
-    AppendLE32(*out, static_cast<uint32_t>(chunk_len));
-    AppendLE32(*out, static_cast<uint32_t>(payload_bytes));
-    AppendLE16(*out, static_cast<uint16_t>(unique));
-    for (int s = 0; s < 256; ++s) {
-      if (freqs[s] > 0) {
-        out->push_back(static_cast<char>(static_cast<uint8_t>(s)));
-        AppendLE16(*out, freqs[s]);
+    const size_t total = old_size + 9 + payload_bytes;
+    out->resize_and_overwrite(total, [&](char* buf, size_t) -> size_t {
+      auto* p = reinterpret_cast<uint8_t*>(buf + old_size);
+      *p++ = kModeRans16;
+      WriteLE32(p, static_cast<uint32_t>(chunk_len)); p += 4;
+      WriteLE32(p, static_cast<uint32_t>(payload_bytes)); p += 4;
+      WriteLE16(p, static_cast<uint16_t>(unique)); p += 2;
+      for (int s = 0; s < 256; ++s) {
+        if (freqs[s] > 0) {
+          *p++ = static_cast<uint8_t>(s);
+          WriteLE16(p, freqs[s]); p += 2;
+        }
       }
-    }
-    for (size_t i = 0; i < kNumLanes; ++i)
-      AppendLE32(*out, states[i]);
-    AppendLE32(*out, static_cast<uint32_t>(num_words));
-    if (tail_len > 0) {
-      out->append(reinterpret_cast<const char*>(chunk + n_vec * kNumLanes), tail_len);
-    }
-    if (num_words > 0) {
-      out->append(reinterpret_cast<const char*>(enc_start),
-                  num_words * sizeof(uint16_t));
-    }
+      std::memcpy(p, states, kNumLanes * sizeof(uint32_t));
+      p += kNumLanes * sizeof(uint32_t);
+      WriteLE32(p, static_cast<uint32_t>(num_words)); p += 4;
+      if (tail_len > 0) {
+        std::memcpy(p, chunk + n_vec * kNumLanes, tail_len);
+        p += tail_len;
+      }
+      if (num_words > 0) {
+        std::memcpy(p, enc_start, num_words * sizeof(uint16_t));
+        p += num_words * sizeof(uint16_t);
+      }
+      return total;
+    });
   } else {
-    out->reserve(9 + chunk_len);
-    out->push_back(static_cast<char>(kModeRaw));
-    AppendLE32(*out, static_cast<uint32_t>(chunk_len));
-    AppendLE32(*out, static_cast<uint32_t>(chunk_len));
-    out->append(reinterpret_cast<const char*>(chunk), chunk_len);
+    const size_t total = old_size + 9 + chunk_len;
+    out->resize_and_overwrite(total, [&](char* buf, size_t) -> size_t {
+      auto* p = reinterpret_cast<uint8_t*>(buf + old_size);
+      p[0] = kModeRaw;
+      WriteLE32(p + 1, static_cast<uint32_t>(chunk_len));
+      WriteLE32(p + 5, static_cast<uint32_t>(chunk_len));
+      std::memcpy(p + 9, chunk, chunk_len);
+      return total;
+    });
   }
+}
+
+void CompressSingleChunk(const uint8_t* chunk, size_t chunk_len,
+                         simd::IsaTier tier, std::string* out) {
+  out->clear();
+  AppendCompressedChunk(chunk, chunk_len, tier, out);
 }
 
 struct ChunkDesc {
@@ -1017,8 +1050,7 @@ bool DecompressSingleChunk(const ChunkDesc& desc, const uint8_t* stream_end,
     return true;
   }
 
-  if (desc.mode != kModeRans16) return false;
-  if (desc.payload_len < 2) return false;
+  if (desc.mode != kModeRans16 || desc.payload_len < 2) return false;
 
   const uint16_t unique = ReadLE16(ip);
   ip += 2;
@@ -1037,12 +1069,20 @@ bool DecompressSingleChunk(const ChunkDesc& desc, const uint8_t* stream_end,
   }
 
   alignas(64) uint32_t decode_table[kProbScale];
-  if (!BuildDecodeTable(freqs, decode_table)) return false;
+#if SHURIKEN_RANS_X86
+  const bool tbl_ok = (tier >= simd::IsaTier::AVX2)
+                          ? BuildDecodeTableAVX2(freqs, decode_table)
+                          : BuildDecodeTableScalar(freqs, decode_table);
+#else
+  const bool tbl_ok = BuildDecodeTableScalar(freqs, decode_table);
+#endif
+  if (!tbl_ok) return false;
 
   alignas(64) uint32_t states[kNumLanes];
+  std::memcpy(states, ip, kNumLanes * sizeof(uint32_t));
+  ip += kNumLanes * sizeof(uint32_t);
   for (size_t i = 0; i < kNumLanes; ++i) {
-    states[i] = ReadLE32(ip);
-    ip += 4;
+    if (states[i] < kRansL || states[i] >= (1u << 31)) return false;
   }
   const uint32_t num_words = ReadLE32(ip);
   ip += 4;
@@ -1055,7 +1095,6 @@ bool DecompressSingleChunk(const ChunkDesc& desc, const uint8_t* stream_end,
   const uint8_t* tail_ptr = ip;
   ip += tail_len;
 
-  // Safe 32-byte readable tail for branchless 16/32-byte SIMD loads.
   thread_local std::vector<uint16_t> padded_words;
   const uint16_t* dec_ptr = nullptr;
   const uint16_t* dec_limit = nullptr;
@@ -1100,48 +1139,88 @@ bool DecompressSingleChunk(const ChunkDesc& desc, const uint8_t* stream_end,
   return true;
 }
 
-bool CompressBlockImpl(const void* src, size_t src_len, std::string* out,
-                       size_t max_output_size, simd::IsaTier tier) {
+// Choose deterministic chunk size independent of ISA tier so all tiers
+// produce byte-identical compressed streams.
+size_t SelectChunkSize(size_t src_len, size_t threads) noexcept {
+  if (src_len <= kMinChunkSize * 2) return kMinChunkSize;
+  const size_t target_chunks = std::max<size_t>(threads * 2, 4);
+  size_t cs = (src_len + target_chunks - 1) / target_chunks;
+  cs = (cs + kNumLanes - 1) & ~(kNumLanes - 1);
+  return std::clamp(cs, kMinChunkSize, kMaxChunkSize);
+}
+
+bool CompressCore(const void* src, size_t src_len, std::string* out,
+                  size_t max_payload_size, bool with_header,
+                  simd::IsaTier tier) {
   if (!out) return false;
   out->clear();
-  if (src_len == 0) return true;
-
-  if (max_output_size == 0)
-    max_output_size = src_len - (src_len / 12);
-
-  const auto* in = static_cast<const uint8_t*>(src);
-  const size_t num_chunks = (src_len + kChunkSize - 1) / kChunkSize;
-
-  if (num_chunks == 1) {
-    CompressSingleChunk(in, src_len, tier, out);
-    if (out->size() >= max_output_size) {
-      out->clear();
-      return false;
-    }
+  if (src_len == 0) {
+    if (with_header) return false;
     return true;
   }
 
-  // Parallel multi-chunk compression across independent 64 KiB blocks.
+  if (max_payload_size == 0)
+    max_payload_size = src_len - (src_len / 12);
+
+  const auto* in = static_cast<const uint8_t*>(src);
+  auto& pool = RansThreadPool::Instance();
+  const size_t chunk_size = SelectChunkSize(src_len, pool.TotalThreads());
+  const size_t num_chunks = (src_len + chunk_size - 1) / chunk_size;
+  const size_t hdr_len = with_header ? kHeaderSize : 0;
+
+  if (num_chunks == 1) {
+    std::string single;
+    CompressSingleChunk(in, src_len, tier, &single);
+    if (single.size() >= max_payload_size) return false;
+    if (!with_header) {
+      *out = std::move(single);
+      return true;
+    }
+    const size_t total = hdr_len + single.size();
+    out->resize_and_overwrite(total, [&](char* buf, size_t) -> size_t {
+      auto* p = reinterpret_cast<uint8_t*>(buf);
+      std::memcpy(p, kMagic, 4);
+      WriteLE64(p + 4, static_cast<uint64_t>(src_len));
+      std::memcpy(p + hdr_len, single.data(), single.size());
+      return total;
+    });
+    return true;
+  }
+
   std::vector<std::string> chunks(num_chunks);
-  RansThreadPool::Instance().ParallelFor(num_chunks, [&](size_t c) {
-    const size_t offset = c * kChunkSize;
-    const size_t len = std::min(kChunkSize, src_len - offset);
+  pool.ParallelFor(num_chunks, [&](size_t c) {
+    const size_t offset = c * chunk_size;
+    const size_t len = std::min(chunk_size, src_len - offset);
     CompressSingleChunk(in + offset, len, tier, &chunks[c]);
   });
 
-  size_t total = 0;
-  for (const auto& ch : chunks) total += ch.size();
-  if (total >= max_output_size) {
-    out->clear();
-    return false;
+  std::vector<size_t> offsets(num_chunks);
+  size_t payload_total = 0;
+  for (size_t c = 0; c < num_chunks; ++c) {
+    offsets[c] = payload_total;
+    payload_total += chunks[c].size();
   }
+  if (payload_total >= max_payload_size) return false;
 
-  out->resize(total);
-  char* wp = out->data();
-  for (const auto& ch : chunks) {
-    std::memcpy(wp, ch.data(), ch.size());
-    wp += ch.size();
-  }
+  const size_t total = hdr_len + payload_total;
+  out->resize_and_overwrite(total, [&](char* buf, size_t) -> size_t {
+    if (with_header) {
+      auto* p = reinterpret_cast<uint8_t*>(buf);
+      std::memcpy(p, kMagic, 4);
+      WriteLE64(p + 4, static_cast<uint64_t>(src_len));
+    }
+    char* base = buf + hdr_len;
+    if (payload_total >= (256u << 10)) {
+      pool.ParallelFor(num_chunks, [&](size_t c) {
+        std::memcpy(base + offsets[c], chunks[c].data(), chunks[c].size());
+      });
+    } else {
+      for (size_t c = 0; c < num_chunks; ++c) {
+        std::memcpy(base + offsets[c], chunks[c].data(), chunks[c].size());
+      }
+    }
+    return total;
+  });
   return true;
 }
 
@@ -1156,9 +1235,8 @@ bool DecompressBlockImpl(const void* src, size_t src_len,
   const uint8_t* ip = in;
   const uint8_t* iend = in + src_len;
 
-  // Fast O(chunks) header index scan so all chunks can decode in parallel directly into `out`.
   std::vector<ChunkDesc> descs;
-  descs.reserve((expected_raw_len + kChunkSize - 1) / kChunkSize);
+  descs.reserve((expected_raw_len + kMinChunkSize - 1) / kMinChunkSize);
   size_t raw_offset = 0;
 
   while (raw_offset < expected_raw_len) {
@@ -1181,26 +1259,25 @@ bool DecompressBlockImpl(const void* src, size_t src_len,
   }
   if (ip != iend) return false;
 
-  out->resize(expected_raw_len);
-  auto* op = reinterpret_cast<uint8_t*>(out->data());
-
-  if (descs.size() == 1) {
-    if (!DecompressSingleChunk(descs[0], iend, op, tier)) {
-      out->clear();
-      return false;
+  bool ok = true;
+  out->resize_and_overwrite(expected_raw_len, [&](char* buf, size_t) -> size_t {
+    auto* op = reinterpret_cast<uint8_t*>(buf);
+    if (descs.size() == 1) {
+      ok = DecompressSingleChunk(descs[0], iend, op, tier);
+    } else {
+      std::atomic<bool> par_ok{true};
+      RansThreadPool::Instance().ParallelFor(descs.size(), [&](size_t c) {
+        if (!par_ok.load(std::memory_order_relaxed)) return;
+        if (!DecompressSingleChunk(descs[c], iend, op + descs[c].raw_offset, tier)) {
+          par_ok.store(false, std::memory_order_relaxed);
+        }
+      });
+      ok = par_ok.load(std::memory_order_acquire);
     }
-    return true;
-  }
-
-  std::atomic<bool> ok{true};
-  RansThreadPool::Instance().ParallelFor(descs.size(), [&](size_t c) {
-    if (!ok.load(std::memory_order_relaxed)) return;
-    if (!DecompressSingleChunk(descs[c], iend, op + descs[c].raw_offset, tier)) {
-      ok.store(false, std::memory_order_relaxed);
-    }
+    return ok ? expected_raw_len : 0;
   });
 
-  if (!ok.load(std::memory_order_acquire)) {
+  if (!ok) {
     out->clear();
     return false;
   }
@@ -1211,8 +1288,8 @@ bool DecompressBlockImpl(const void* src, size_t src_len,
 
 bool CompressBlock(const void* src, size_t src_len, std::string* out,
                    size_t max_output_size) {
-  return CompressBlockImpl(src, src_len, out, max_output_size,
-                           simd::ActiveIsaTier());
+  return CompressCore(src, src_len, out, max_output_size, /*with_header=*/false,
+                      simd::ActiveIsaTier());
 }
 
 bool DecompressBlock(const void* src, size_t src_len, size_t expected_raw_len,
@@ -1221,26 +1298,61 @@ bool DecompressBlock(const void* src, size_t src_len, size_t expected_raw_len,
                              simd::ActiveIsaTier());
 }
 
+void EncodeStream(const uint8_t* src, size_t len, std::string* out) {
+  const simd::IsaTier tier = simd::ActiveIsaTier();
+  size_t offset = 0;
+  while (offset < len) {
+    const size_t chunk_len = std::min(kMaxChunkSize, len - offset);
+    AppendCompressedChunk(src + offset, chunk_len, tier, out);
+    offset += chunk_len;
+  }
+}
+
+bool DecodeStream(const uint8_t** src, const uint8_t* src_end, uint8_t* dst,
+                  size_t raw_len) {
+  if (raw_len == 0) return true;
+  const simd::IsaTier tier = simd::ActiveIsaTier();
+  const uint8_t* ip = *src;
+  size_t raw_offset = 0;
+  while (raw_offset < raw_len) {
+    if (static_cast<size_t>(src_end - ip) < 9) return false;
+    ChunkDesc d;
+    d.mode = *ip++;
+    d.raw_len = ReadLE32(ip); ip += 4;
+    d.payload_len = ReadLE32(ip); ip += 4;
+    if (d.raw_len == 0 || raw_offset + d.raw_len > raw_len ||
+        static_cast<size_t>(src_end - ip) < d.payload_len) {
+      return false;
+    }
+    d.payload = ip;
+    d.raw_offset = raw_offset;
+    ip += d.payload_len;
+    if (!DecompressSingleChunk(d, src_end, dst + raw_offset, tier))
+      return false;
+    raw_offset += d.raw_len;
+  }
+  *src = ip;
+  return true;
+}
+
+void ParallelFor(size_t count, const std::function<void(size_t)>& fn) {
+  RansThreadPool::Instance().ParallelFor(count, fn);
+}
+
 bool CompressWithHeaderTier(const void* src, size_t src_len, std::string* out,
                             simd::IsaTier tier) {
-  if (!out) return false;
-  out->clear();
-  if (src_len < 64) return false;
-
-  std::string payload;
+  if (!out || src_len < 64) {
+    if (out) out->clear();
+    return false;
+  }
   const size_t max_payload = (src_len > kHeaderSize + 16)
                                  ? (src_len - (src_len / 12) - kHeaderSize)
                                  : 0;
-  if (max_payload == 0 ||
-      !CompressBlockImpl(src, src_len, &payload, max_payload, tier)) {
+  if (max_payload == 0) {
+    out->clear();
     return false;
   }
-
-  out->reserve(kHeaderSize + payload.size());
-  out->append(kMagic, 4);
-  AppendLE64(*out, static_cast<uint64_t>(src_len));
-  out->append(payload);
-  return true;
+  return CompressCore(src, src_len, out, max_payload, /*with_header=*/true, tier);
 }
 
 bool CompressWithHeader(const void* src, size_t src_len, std::string* out) {

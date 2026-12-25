@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -13,6 +14,7 @@
 #include "manifest_parser.h"
 #include "shuriken_cas.h"
 #include "shuriken_graph_cache.h"
+#include "shuriken_lz.h"
 #include "shuriken_rans.h"
 #include "shuriken_simd.h"
 #include "state.h"
@@ -149,6 +151,26 @@ int main() {
            cs_ms, mb / (cs_ms / 1000.0), cv_ms, mb / (cv_ms / 1000.0), cs_ms / cv_ms);
     printf("   Decomp   Scalar: %7.2f ms (%6.1f MiB/s) | SIMD: %7.2f ms (%6.1f MiB/s) | %.2fx\n\n",
            ds_ms, mb / (ds_ms / 1000.0), dv_ms, mb / (dv_ms / 1000.0), ds_ms / dv_ms);
+  }
+
+  // 4b. LZ + rANS, as used by --cache-compress, on this executable.
+#ifdef _WIN32
+  if (std::ifstream self("shuriken_bench.exe", std::ios::binary); self) {
+#else
+  if (std::ifstream self("/proc/self/exe", std::ios::binary); self) {
+#endif
+    const std::string raw((std::istreambuf_iterator<char>(self)), {});
+    std::string comp, decomp;
+    auto t0 = Clock::now();
+    shuriken::lz::Compress(raw.data(), raw.size(), &comp);
+    auto t1 = Clock::now();
+    shuriken::lz::Decompress(comp.data(), comp.size(), &decomp);
+    auto t2 = Clock::now();
+    const double mb = static_cast<double>(raw.size()) / (1024.0 * 1024.0);
+    printf("4b. LZ + rANS of this executable (%.1f MiB, ratio %.1f%%):\n", mb,
+           100.0 * static_cast<double>(comp.size()) / static_cast<double>(raw.size()));
+    printf("   Compress: %6.1f MiB/s | Decompress: %6.1f MiB/s\n\n",
+           mb / (ElapsedMs(t0, t1) / 1000.0), mb / (ElapsedMs(t1, t2) / 1000.0));
   }
 
   // 5. Parallel StatBatch vs Serial Stat (2,048 files / 64 dirs)

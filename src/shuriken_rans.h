@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 
 #include "shuriken_simd.h"
@@ -29,6 +30,17 @@ bool CompressBlock(const void* src, size_t src_len, std::string* out,
 /// Returns false on corrupted or truncated input.
 bool DecompressBlock(const void* src, size_t src_len, size_t expected_raw_len,
                      std::string* out);
+
+/// Building blocks for codecs that use rANS as their entropy stage. Both stay on
+/// the calling thread, so they may be used from within ParallelFor().
+/// EncodeStream() appends to `out`, falling back to raw storage where needed.
+/// DecodeStream() writes exactly `raw_len` bytes to `dst` and advances `*src`.
+void EncodeStream(const uint8_t* src, size_t len, std::string* out);
+bool DecodeStream(const uint8_t** src, const uint8_t* src_end, uint8_t* dst,
+                  size_t raw_len);
+
+/// Run fn(0) .. fn(count - 1) on the codec's thread pool. Must not be nested.
+void ParallelFor(size_t count, const std::function<void(size_t)>& fn);
 
 /// Convenience wrappers that include the 12-byte SHKR header.
 bool CompressWithHeader(const void* src, size_t src_len, std::string* out);

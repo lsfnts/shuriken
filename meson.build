@@ -94,6 +94,7 @@ shuriken_core_sources = files(
   'src/real_command_runner.cc',
   'src/shuriken_cas.cc',
   'src/shuriken_graph_cache.cc',
+  'src/shuriken_lz.cc',
   'src/shuriken_rans.cc',
   'src/shuriken_scheduler.cc',
   'src/shuriken_simd.cc',

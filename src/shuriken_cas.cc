@@ -21,7 +21,7 @@
 #include "disk_interface.h"
 #include "graph.h"
 #include "metrics.h"
-#include "shuriken_rans.h"
+#include "shuriken_lz.h"
 #include "shuriken_scheduler.h"
 #include "state.h"
 
@@ -803,7 +803,7 @@ bool LocalActionCache::LookupAndRestore(const Edge* edge,
     deps.push_back({ std::move(dp), mtime });
   }
 
-  // Materialize all outputs (auto-detecting rANS-compressed SHKR blobs vs raw).
+  // Materialize all outputs (auto-detecting compressed vs raw blobs).
   uint64_t bytes_restored = 0;
   for (const auto& co : outputs) {
     if (disk && !disk->MakeDirs(co.path)) {
@@ -817,8 +817,7 @@ bool LocalActionCache::LookupAndRestore(const Edge* edge,
       FILE* bf = std::fopen(bpath.c_str(), "rb");
       if (bf) {
         char hdr[4] = {};
-        if (std::fread(hdr, 1, 4, bf) == 4 && std::memcmp(hdr, rans::kMagic, 4) == 0)
-          is_compressed = true;
+        is_compressed = std::fread(hdr, 1, 4, bf) == 4 && lz::IsCompressed(hdr, 4);
         std::fclose(bf);
       }
     }
@@ -832,7 +831,7 @@ bool LocalActionCache::LookupAndRestore(const Edge* edge,
       bool rok = bsz > 0 && std::fread(cbuf.data(), 1, cbuf.size(), bf) == cbuf.size();
       std::fclose(bf);
       std::string raw;
-      if (!rok || !rans::DecompressWithHeader(cbuf.data(), cbuf.size(), &raw)) {
+      if (!rok || !lz::Decompress(cbuf.data(), cbuf.size(), &raw)) {
         // Remove the damaged blob, or it would never be stored again.
         std::error_code ec;
         fs::remove(bpath, ec);
@@ -927,7 +926,7 @@ bool LocalActionCache::Store(const Edge* edge,
           bool rok = std::fread(raw.data(), 1, raw.size(), sf) == raw.size();
           std::fclose(sf);
           std::string comp;
-          if (rok && rans::CompressWithHeader(raw.data(), raw.size(), &comp)) {
+          if (rok && lz::Compress(raw.data(), raw.size(), &comp)) {
             if (!AtomicWriteFile(bpath, comp.data(), comp.size(), err))
               return false;
             stored_compressed = true;

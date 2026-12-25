@@ -6,6 +6,7 @@
 // snapshot roundtrip & invalidation, memory-pressure scheduler, fan-out
 // tie-breaking, BuildLog, BuildTracer, per-rule AnalyzeBuild, and -t audit.
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -21,6 +22,7 @@
 #include "manifest_parser.h"
 #include "shuriken_cas.h"
 #include "shuriken_graph_cache.h"
+#include "shuriken_lz.h"
 #include "shuriken_rans.h"
 #include "shuriken_scheduler.h"
 #include "shuriken_simd.h"
@@ -298,6 +300,78 @@ void TestRansCodec() {
   ++g_passed;
 }
 
+void TestLzCodec() {
+  uint64_t seed = 0x9E3779B97F4A7C15ULL;
+  auto random = [&seed](uint32_t limit) {
+    seed ^= seed >> 12; seed ^= seed << 25; seed ^= seed >> 27;
+    return static_cast<uint32_t>((seed * 2685821657736338717ULL) >> 32) % limit;
+  };
+  std::string packed, unpacked;
+
+  // Must be compressed well: long runs, short periods and distant repeats.
+  for (size_t period = 1; period <= 40; ++period) {
+    std::string data;
+    for (size_t i = 0; i < period; ++i)
+      data.push_back(static_cast<char>(random(256)));
+    while (data.size() < 5000)
+      data.push_back(data[data.size() - period]);
+    CHECK(shuriken::lz::Compress(data.data(), data.size(), &packed));
+    CHECK(packed.size() < 250);
+    CHECK(shuriken::lz::Decompress(packed.data(), packed.size(), &unpacked));
+    CHECK(unpacked == data);
+  }
+
+  // Must not grow, whatever it is.
+  std::string noise(300000, '\0');
+  for (char& c : noise) c = static_cast<char>(random(256));
+  CHECK(!shuriken::lz::Compress(noise.data(), noise.size(), &packed));
+  CHECK(!shuriken::lz::Compress("", 0, &packed));
+
+  // Mixtures of literals and copies, of all sizes around the block sizes.
+  std::vector<std::string> blobs;
+  for (int round = 0; round < 300; ++round) {
+    const size_t size = round < 200 ? random(3000) : random(700000);
+    const uint32_t alphabet = 1 + random(256);
+    const uint32_t copy_chance = random(12);
+    std::string data;
+    while (data.size() < size) {
+      if (!data.empty() && random(12) < copy_chance) {
+        const size_t offset =
+            1 + random(static_cast<uint32_t>(
+                    random(2) ? std::min<size_t>(data.size(), 50) : data.size()));
+        for (uint32_t n = 1 + random(random(8) ? 40 : 5000); n > 0; --n)
+          data.push_back(data[data.size() - offset]);
+      } else {
+        for (uint32_t n = 1 + random(30); n > 0; --n)
+          data.push_back(static_cast<char>(random(alphabet)));
+      }
+    }
+    if (!shuriken::lz::Compress(data.data(), data.size(), &packed)) continue;
+    CHECK(packed.size() < data.size());
+    CHECK(shuriken::lz::Decompress(packed.data(), packed.size(), &unpacked));
+    CHECK(unpacked == data);
+    if (packed.size() < 20000) blobs.push_back(packed);
+  }
+  CHECK(blobs.size() > 50);
+
+  // Damaged blobs must be rejected or decode to something, but never crash.
+  // Run this with -Db_sanitize=address,undefined to make it meaningful.
+  for (int round = 0; round < 20000; ++round) {
+    std::string bad = blobs[random(static_cast<uint32_t>(blobs.size()))];
+    // Keep the raw size, so that not everything fails at the first check.
+    for (uint32_t n = 1 + random(4); n > 0; --n) {
+      const size_t at =
+          12 + random(static_cast<uint32_t>(
+                   random(2) ? std::min<size_t>(bad.size() - 12, 150)
+                             : bad.size() - 12));
+      bad[at] = static_cast<char>(random(256));
+    }
+    if (random(8) == 0) bad.resize(random(static_cast<uint32_t>(bad.size())));
+    shuriken::lz::Decompress(bad.data(), bad.size(), &unpacked);
+  }
+  ++g_passed;
+}
+
 void TestContentDigestLogAndPreHash() {
   TempDir tmp("digestlog");
   std::vector<std::pair<std::string, TimeStamp>> batch;
@@ -531,6 +605,7 @@ int main() {
   TestCanonicalizePathFastPath();
   TestParallelStatBatch();
   TestRansCodec();
+  TestLzCodec();
   TestContentDigestLogAndPreHash();
   TestLocalActionCacheCompressedAndHardlink();
   TestBinaryGraphSnapshotRoundtrip();
