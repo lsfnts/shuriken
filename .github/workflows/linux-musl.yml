@@ -55,16 +55,16 @@ jobs:
       - name: Python test ninja
         if: matrix.build_method == 'python'
         run: |
-          ./ninja all
+          ./shuriken all
           python3 misc/ninja_syntax_test.py
           # python3 misc/output_test.py
 
       - name: Move ninja binary
         if: matrix.build_method == 'cmake'
-        run: mv -f build/ninja ninja
+        run: mv -f build/shuriken shuriken
 
-      - name: ninja-ninja --version
-        run: ./ninja --version >> $GITHUB_STEP_SUMMARY
+      - name: shuriken --version
+        run: ./shuriken --version >> $GITHUB_STEP_SUMMARY
 
       - name: binary info via file
-        run: file ./ninja >> $GITHUB_STEP_SUMMARY
+        run: file ./shuriken >> $GITHUB_STEP_SUMMARY

@@ -5,8 +5,8 @@
 *.ilk
 /build*/
 /build*.ninja
-/ninja
-/ninja.bootstrap
+/shuriken
+/shuriken.bootstrap
 /build_log_perftest
 /canon_perftest
 /clparser_perftest

@@ -48,7 +48,7 @@ jobs:
       shell: bash
       run: |
         mkdir artifact
-        7z a artifact/ninja-win${{ matrix.suffix }}.zip ./build/Release/ninja.exe
+        7z a artifact/shuriken-win${{ matrix.suffix }}.zip ./build/Release/shuriken.exe
 
     # Upload ninja binary archive as an artifact
     - name: Upload artifact
@@ -65,4 +65,4 @@ jobs:
         artifactContentType: "application/zip" # if empty defaults to raw
         replacesArtifacts: true # will update existing release assets if needed.
         omitBodyDuringUpdate: true # don't edit release body when published via webui
-        artifacts: ./artifact/ninja-win${{ matrix.suffix }}.zip # release asset
+        artifacts: ./artifact/shuriken-win${{ matrix.suffix }}.zip # release asset

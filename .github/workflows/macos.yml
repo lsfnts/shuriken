@@ -34,7 +34,7 @@ jobs:
       shell: bash
       run: |
         mkdir artifact
-        7z a artifact/ninja-mac.zip ./build/Release/ninja
+        7z a artifact/shuriken-mac.zip ./build/Release/shuriken
 
     # Upload ninja binary archive as an artifact
     - name: Upload artifact
@@ -51,4 +51,4 @@ jobs:
         artifactContentType: "application/zip" # if empty defaults to raw
         replacesArtifacts: true # will update existing release assets if needed.
         omitBodyDuringUpdate: true # don't edit release body when published via webui
-        artifacts: ./artifact/ninja-mac.zip # release asset
+        artifacts: ./artifact/shuriken-mac.zip # release asset

@@ -24,11 +24,11 @@ seconds to start building after changing one file. Ninja is under a second.
 %build
 echo Building..
 ./configure.py --bootstrap
-./ninja manual
+./shuriken manual
 
 %install
 mkdir -p %{buildroot}%{_bindir} %{buildroot}%{_docdir}
-cp -p ninja %{buildroot}%{_bindir}/
+cp -p shuriken %{buildroot}%{_bindir}/
 
 %files
 %defattr(-, root, root)

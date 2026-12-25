@@ -80,7 +80,7 @@ jobs:
         run: |
           cmake -GNinja -DCMAKE_BUILD_TYPE=Release -B release-build -DCMAKE_COMPILE_WARNING_AS_ERROR=1
           cmake --build release-build --parallel --config Release
-          strip release-build/ninja
+          strip release-build/shuriken
 
       - name: Test release ninja
         run: ./ninja_test
@@ -89,7 +89,7 @@ jobs:
       - name: Create ninja archive
         run: |
           mkdir artifact
-          7z a artifact/ninja-linux${{ matrix.arch }}.zip ./release-build/ninja
+          7z a artifact/shuriken-linux${{ matrix.arch }}.zip ./release-build/shuriken
 
       # Upload ninja binary archive as an artifact
       - name: Upload artifact
@@ -106,7 +106,7 @@ jobs:
           artifactContentType: "application/zip" # if empty defaults to raw
           replacesArtifacts: true # will update existing release assets if needed.
           omitBodyDuringUpdate: true # don't edit release body when published via webui
-          artifacts: ./artifact/ninja-linux${{ matrix.arch }}.zip # release asset
+          artifacts: ./artifact/shuriken-linux${{ matrix.arch }}.zip # release asset
 
   test:
     permissions: # https://docs.zizmor.sh/audits/#excessive-permissions
@@ -192,6 +192,6 @@ jobs:
           # Do not set --warnings-as-errors here as that triggers an irrelevant
           # compiler warnings in <stdio.h> with ubuntu:24.04. See issue #2615
           python3 configure.py --bootstrap
-          ./ninja all
+          ./shuriken all
           python3 misc/ninja_syntax_test.py
           ./misc/output_test.py

@@ -599,7 +599,8 @@ all_targets = []
 
 n.comment('Main executable is library plus main() function.')
 objs = cxx('ninja', variables=cxxvariables)
-ninja = n.build(binary('ninja'), 'link', objs, implicit=ninja_lib,
+# Not `ninja`, so that this fork isn't confused with the original.
+ninja = n.build(binary('shuriken'), 'link', objs, implicit=ninja_lib,
                 variables=[('libs', libs)])
 n.newline()
 all_targets += ninja
@@ -716,10 +717,10 @@ n.newline()
 
 n.comment('Generate a graph using the "graph" tool.')
 n.rule('gendot',
-       command='./ninja -t graph all > $out')
+       command='./shuriken -t graph all > $out')
 n.rule('gengraph',
        command='dot -Tpng $in > $out')
-dot = n.build(built('graph.dot'), 'gendot', ['ninja', 'build.ninja'])
+dot = n.build(built('graph.dot'), 'gendot', ['shuriken', 'build.ninja'])
 n.build('graph.png', 'gengraph', dot)
 n.newline()
 
@@ -792,14 +793,14 @@ if options.bootstrap:
     rebuild_args = []
 
     if platform.can_rebuild_in_place():
-        rebuild_args.append('./ninja')
+        rebuild_args.append('./shuriken')
     else:
         if platform.is_windows():
-            bootstrap_exe = 'ninja.bootstrap.exe'
-            final_exe = 'ninja.exe'
+            bootstrap_exe = 'shuriken.bootstrap.exe'
+            final_exe = 'shuriken.exe'
         else:
-            bootstrap_exe = './ninja.bootstrap'
-            final_exe = './ninja'
+            bootstrap_exe = './shuriken.bootstrap'
+            final_exe = './shuriken'
 
         if os.path.exists(bootstrap_exe):
             os.unlink(bootstrap_exe)

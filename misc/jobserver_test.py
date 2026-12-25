@@ -38,7 +38,7 @@ default_env = dict(os.environ)
 default_env.pop("NINJA_STATUS", None)
 default_env.pop("MAKEFLAGS", None)
 default_env["TERM"] = "dumb"
-NINJA_PATH = os.path.abspath("./ninja")
+NINJA_PATH = os.path.abspath("./shuriken")
 
 
 class BuildDir:

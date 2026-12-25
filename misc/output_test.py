@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-"""Runs ./ninja and checks if the output is correct.
+"""Runs ./shuriken and checks if the output is correct.
 
 In order to simulate a smart terminal it uses the 'script' command.
 """
@@ -21,7 +21,7 @@ default_env = dict(os.environ)
 default_env.pop('NINJA_STATUS', None)
 default_env.pop('CLICOLOR_FORCE', None)
 default_env['TERM'] = ''
-NINJA_PATH = os.path.abspath('./ninja')
+NINJA_PATH = os.path.abspath('./shuriken')
 
 def remove_non_visible_lines(raw_output: bytes) -> str:
   # When running in a smart terminal, Ninja uses CR (\r) to

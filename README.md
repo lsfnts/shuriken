@@ -1,4 +1,10 @@
-# Ninja
+# Shuriken
+
+Shuriken is a fork of [Ninja](https://github.com/ninja-build/ninja) that makes builds with nothing to do faster. It
+reads the same `build.ninja` files, and prints the same messages. The program is called `shuriken`: for tools that look
+for `ninja`, set their option for it (Meson: the `NINJA` environment variable; CMake: `CMAKE_MAKE_PROGRAM`).
+
+The rest of this file is Ninja's own.
 
 Ninja is a small build system with a focus on speed.
 https://ninja-build.org/
@@ -7,9 +13,9 @@ See [the manual](https://ninja-build.org/manual.html) or
 `doc/manual.asciidoc` included in the distribution for background
 and more details.
 
-Binaries for Linux, Mac and Windows are available on
+Binaries of the original Ninja for Linux, Mac and Windows are available on
   [GitHub](https://github.com/ninja-build/ninja/releases).
-Run `./ninja -h` for Ninja help.
+Run `./shuriken -h` for help.
 
 Installation is not necessary because the only required file is the
 resulting ninja binary. However, to enable features like Bash
@@ -31,7 +37,7 @@ via CMake. For more details see
 ./configure.py --bootstrap
 ```
 
-This will generate the `ninja` binary and a `build.ninja` file you can now use
+This will generate the `shuriken` binary and a `build.ninja` file you can now use
 to build Ninja with itself.
 
 If you have a GoogleTest source directory, you can build the tests
@@ -40,7 +46,7 @@ by passing its path with `--gtest-source-dir=PATH` option, or the
 
 ```sh
 ./configure.py --bootstrap --gtest-source-dir=/path/to/googletest
-./ninja all     # build ninja_test and other auxiliary binaries
+./shuriken all  # build ninja_test and other auxiliary binaries
 ./ninja_test    # run the unit-test suite.
 ```
 
@@ -57,7 +63,7 @@ cmake -Bbuild-cmake -DBUILD_TESTING=OFF
 cmake --build build-cmake
 ```
 
-The `ninja` binary will now be inside the `build-cmake` directory (you can
+The `shuriken` binary will now be inside the `build-cmake` directory (you can
 choose any other name you like).
 
 To run the unit tests, omit the `-DBUILD_TESTING=OFF` option, and after

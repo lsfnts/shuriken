@@ -213,6 +213,8 @@ endif()
 if(NINJA_BUILD_BINARY)
   add_executable(ninja src/ninja.cc)
   target_link_libraries(ninja PRIVATE libninja libninja-re2c)
+  # Not `ninja`, so that this fork isn't confused with the original.
+  set_target_properties(ninja PROPERTIES OUTPUT_NAME shuriken)
 
   if(WIN32)
     target_sources(ninja PRIVATE windows/ninja.manifest)
