@@ -136,10 +136,10 @@ bool DepsLog::RecordDeps(Node* node, TimeStamp mtime, int node_count,
     return false;
 
   // Update in-memory representation.
-  Deps* deps = new Deps(mtime, node_count);
-  for (int i = 0; i < node_count; ++i)
-    deps->nodes[i] = nodes[i];
-  UpdateDeps(node->id(), deps);
+  node_lists_.emplace_back(new Node*[node_count]);
+  std::copy(nodes, nodes + node_count, node_lists_.back().get());
+  UpdateDeps(node->id(),
+             new Deps(mtime, node_count, node_lists_.back().get()));
 
   return true;
 }
@@ -161,6 +161,7 @@ LoadStatus DepsLog::Load(const string& path, State* state, string* err) {
     *err = strerror(errno);
     return LOAD_ERROR;
   }
+  setvbuf(f, NULL, _IOFBF, 1 << 20);
 
   bool valid_header = fread(buf, kFileSignatureSize, 1, f) == 1 &&
                       !memcmp(buf, kFileSignature, kFileSignatureSize);
@@ -186,6 +187,14 @@ LoadStatus DepsLog::Load(const string& path, State* state, string* err) {
   }
 
   long offset = ftell(f);
+  // Every dependency takes 4 bytes in the file, so this has room for them all.
+  // The memory is only touched as far as it's used.
+  fseek(f, 0, SEEK_END);
+  const size_t max_deps = (ftell(f) - offset) / 4;
+  fseek(f, offset, SEEK_SET);
+  node_lists_.emplace_back(new Node*[max_deps]);
+  Node** next_nodes = node_lists_.back().get();
+  Node** const nodes_end = next_nodes + max_deps;
   bool read_failed = false;
   int unique_dep_record_count = 0;
   int total_dep_record_count = 0;
@@ -232,20 +241,26 @@ LoadStatus DepsLog::Load(const string& path, State* state, string* err) {
       deps_data += 3;
       int deps_count = (size / 4) - 3;
 
+      if (deps_count > nodes_end - next_nodes) {
+        read_failed = true;  // The file grew since we looked at its size.
+        break;
+      }
+      // nodes_ never holds a null pointer.
+      Node* const* const nodes = nodes_.data();
+      const unsigned known_nodes = static_cast<unsigned>(nodes_.size());
       for (int i = 0; i < deps_count; ++i) {
-        int node_id = deps_data[i];
-        if (node_id < 0 || node_id >= (int)nodes_.size() || !nodes_[node_id]) {
+        const unsigned node_id = static_cast<unsigned>(deps_data[i]);
+        if (node_id >= known_nodes) {
           read_failed = true;
           break;
         }
+        next_nodes[i] = nodes[node_id];
       }
       if (read_failed)
         break;
 
-      Deps* deps = new Deps(mtime, deps_count);
-      for (int i = 0; i < deps_count; ++i) {
-        deps->nodes[i] = nodes_[deps_data[i]];
-      }
+      Deps* deps = new Deps(mtime, deps_count, next_nodes);
+      next_nodes += deps_count;
 
       total_dep_record_count++;
       if (!UpdateDeps(out_id, deps))
@@ -383,6 +398,7 @@ bool DepsLog::Recompact(const string& path, string* err) {
   // All nodes now have ids that refer to new_log, so steal its data.
   deps_.swap(new_log.deps_);
   nodes_.swap(new_log.nodes_);
+  node_lists_.swap(new_log.node_lists_);
 
   return ReplaceContent(path, temp_path, err);
 }

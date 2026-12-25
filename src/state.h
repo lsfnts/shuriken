@@ -139,6 +139,9 @@ struct State {
 
   BindingEnv bindings_;
   std::vector<Node*> defaults_;
+
+  /// Whether any edge has a dyndep binding, i.e. edges can gain outputs later.
+  bool has_dyndeps_ = false;
 };
 
 #endif  // NINJA_STATE_H_

@@ -366,7 +366,11 @@ bool DependencyScan::RecomputeEdgesInputsDirty(
   // Newly encountered edges may load dyndep files and gain
   // outputs that correspond to some of our inputs.
   for (size_t i = 0; i < input_range.size(); ++i) {
-    if (!RecomputeNodeDirty(input_range[i], stack, validation_nodes, err))
+    Node* input = input_range[i];
+    // Most inputs are headers that an earlier edge has already looked at.
+    if (!input->in_edge() && input->status_known())
+      continue;
+    if (!RecomputeNodeDirty(input, stack, validation_nodes, err))
       return false;
   }
 
@@ -1091,8 +1095,12 @@ std::optional<EdgeInputsRange> ImplicitDepLoader::LoadDepsFromLog(Edge* edge,
   const auto implicit_dep = edge->inputs_.end() - edge->order_only_deps_;
 
   edge->implicit_deps_ += static_cast<int>(node_count);
+  // Out edges are followed when something built the node, so source files don't
+  // need them. That's nearly all nodes here: headers, listed for every object
+  // file. But a dyndep file could still turn a source into an output.
   for (size_t i = 0; i < node_count; ++i) {
-    nodes[i]->AddOutEdge(edge);
+    if (nodes[i]->in_edge() || state_->has_dyndeps_)
+      nodes[i]->AddOutEdge(edge);
   }
 
   const auto begin = edge->inputs_.insert(implicit_dep, nodes, nodes + node_count);
