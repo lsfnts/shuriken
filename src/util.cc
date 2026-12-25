@@ -62,6 +62,7 @@
 #endif
 
 #include "edit_distance.h"
+#include "simd_bytes.h"
 
 using namespace std;
 
@@ -143,6 +144,17 @@ void CanonicalizePath(char* path, size_t* len, uint64_t* slash_bits) {
   // WARNING: this function is performance-critical; please benchmark
   // any changes you make to it.
   if (*len == 0) {
+    return;
+  }
+
+  // Most paths are canonical already. Check that for whole vectors at a time.
+  size_t plain_start = 0;
+  while (plain_start + 3 < *len && path[plain_start] == '.' &&
+         path[plain_start + 1] == '.' && path[plain_start + 2] == '/')
+    plain_start += 3;
+  if (path[*len - 1] != '/' &&
+      SimdBytes::Get().is_plain_path(path + plain_start, *len - plain_start)) {
+    *slash_bits = 0;
     return;
   }
 

@@ -28,6 +28,7 @@ typedef unsigned __int32 uint32_t;
 
 #include "graph.h"
 #include "metrics.h"
+#include "simd_bytes.h"
 #include "state.h"
 #include "util.h"
 
@@ -247,17 +248,15 @@ LoadStatus DepsLog::Load(const string& path, State* state, string* err) {
       }
       // nodes_ never holds a null pointer.
       Node* const* const nodes = nodes_.data();
-      const unsigned known_nodes = static_cast<unsigned>(nodes_.size());
-      for (int i = 0; i < deps_count; ++i) {
-        const unsigned node_id = static_cast<unsigned>(deps_data[i]);
-        if (node_id >= known_nodes) {
-          read_failed = true;
-          break;
-        }
-        next_nodes[i] = nodes[node_id];
-      }
-      if (read_failed)
+      // Negative ids are larger than any valid one when seen as unsigned.
+      const uint32_t* ids = reinterpret_cast<const uint32_t*>(deps_data);
+      if (deps_count > 0 &&
+          SimdBytes::Get().max_u32(ids, deps_count) >= nodes_.size()) {
+        read_failed = true;
         break;
+      }
+      for (int i = 0; i < deps_count; ++i)
+        next_nodes[i] = nodes[ids[i]];
 
       Deps* deps = new Deps(mtime, deps_count, next_nodes);
       next_nodes += deps_count;

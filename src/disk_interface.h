@@ -15,11 +15,26 @@
 #ifndef NINJA_DISK_INTERFACE_H_
 #define NINJA_DISK_INTERFACE_H_
 
+#include <functional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
+#include "hash_map.h"
 #include "timestamp.h"
+
+/// Hashes a string or a piece of one, so that lookups don't have to copy it.
+struct StringViewHash {
+  using is_transparent = void;
+  size_t operator()(std::string_view s) const {
+    return static_cast<size_t>(rapidhash(s.data(), s.size()));
+  }
+};
+
+template <typename V>
+using StatCacheMap =
+    std::unordered_map<std::string, V, StringViewHash, std::equal_to<>>;
 
 /// Interface for reading files from disk.  See DiskInterface for details.
 /// This base offers the minimum interface needed just to read files.
@@ -102,8 +117,8 @@ struct RealDiskInterface : public DiskInterface {
   /// Whether long paths are enabled.
   bool long_paths_enabled_;
 
-  typedef std::unordered_map<std::string, TimeStamp> DirCache;
-  typedef std::unordered_map<std::string, DirCache> Cache;
+  typedef StatCacheMap<TimeStamp> DirCache;
+  typedef StatCacheMap<DirCache> Cache;
   mutable Cache cache_;
 #endif
 };

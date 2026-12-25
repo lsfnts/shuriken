@@ -148,6 +148,7 @@ add_library(libninja OBJECT
   src/missing_deps.cc
   src/parser.cc
   src/real_command_runner.cc
+  src/simd_bytes.cc
   src/state.cc
   src/status_printer.cc
   src/string_piece_util.cc
@@ -190,8 +191,8 @@ if("src/getopt.c" IN_LIST _src_ninja)
   set_property(SOURCE src/getopt.c PROPERTY LANGUAGE CXX)
 endif()
 
-target_compile_features(libninja PUBLIC cxx_std_17)
-target_compile_features(libninja-re2c PUBLIC cxx_std_17)
+target_compile_features(libninja PUBLIC cxx_std_20)
+target_compile_features(libninja-re2c PUBLIC cxx_std_20)
 
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 9)
   target_link_libraries(libninja PUBLIC stdc++fs)
@@ -293,6 +294,7 @@ if(BUILD_TESTING)
     src/manifest_parser_test.cc
     src/missing_deps_test.cc
     src/ninja_test.cc
+    src/simd_bytes_test.cc
     src/state_test.cc
     src/string_piece_test.cc
     src/string_piece_util_test.cc

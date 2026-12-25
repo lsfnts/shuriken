@@ -34,6 +34,7 @@
 #endif
 
 #include "metrics.h"
+#include "simd_bytes.h"
 #include "util.h"
 
 using namespace std;
@@ -128,10 +129,7 @@ bool IsWindows7OrLater() {
 /// Convert to lower case, the way both keys of the stat cache are stored.
 /// Unlike ::tolower() this doesn't look at the locale, which ninja never sets.
 void ToLowerAscii(string* s) {
-  for (char& c : *s) {
-    if (c >= 'A' && c <= 'Z')
-      c += 'a' - 'A';
-  }
+  SimdBytes::Get().to_lower_ascii(&(*s)[0], s->size());
 }
 
 /// Split \a path into the directory to list and the lower case name in it.
@@ -147,7 +145,7 @@ void SplitForStatCache(const string& path, string* dir, string* base) {
 }
 
 bool StatAllFilesInDir(const string& dir,
-                       unordered_map<string, TimeStamp>* stamps, string* err) {
+                       StatCacheMap<TimeStamp>* stamps, string* err) {
   // FindExInfoBasic is 30% faster than FindExInfoStandard.
   static bool can_use_basic_info = IsWindows7OrLater();
   // This is not in earlier SDKs.
@@ -251,6 +249,24 @@ TimeStamp RealDiskInterface::Stat(const string& path, string* err) const {
   }
   if (!use_cache_)
     return StatSingleFile(path, err);
+
+  // Nearly all calls are for a directory that PrefetchStatCache() has listed.
+  // Look those up in one lower case copy of the path.
+  char lower[MAX_PATH + 1];
+  if (path.size() <= MAX_PATH) {
+    memcpy(lower, path.data(), path.size());
+    SimdBytes::Get().to_lower_ascii(lower, path.size());
+    const string_view name(lower, path.size());
+    const size_t slash = name.find_last_of("\\/");
+    if (slash != string_view::npos && slash > 0 && name[slash - 1] != '/' &&
+        name[slash - 1] != '\\' && name.substr(slash + 1) != "..") {
+      auto listed = cache_.find(name.substr(0, slash));
+      if (listed != cache_.end()) {
+        auto file = listed->second.find(name.substr(slash + 1));
+        return file != listed->second.end() ? file->second : 0;
+      }
+    }
+  }
 
   string dir, base;
   SplitForStatCache(path, &dir, &base);

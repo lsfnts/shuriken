@@ -64,6 +64,8 @@ bool ManifestParser::Parse(const string& filename, const string& input,
                            string* err) {
   lexer_.Start(filename, input);
   order_only_lists_.clear();
+  order_only_index_.clear();
+  last_order_only_ = 0;
 
   for (;;) {
     Lexer::Token token = lexer_.ReadToken();
@@ -305,15 +307,21 @@ bool ManifestParser::ParseEdge(std::string* err) {
   StringPiece order_only_text;
   const std::vector<Node*>* known_order_only = nullptr;
   if (lexer_.PeekToken(Lexer::PIPE2)) {
-    order_only_text = lexer_.RestOfLine();
-    auto known = order_only_lists_.find(order_only_text);
-    if (known != order_only_lists_.end()) {
-      known_order_only = &known->second;
-      lexer_.SkipTo(order_only_text.end());
+    if (!order_only_lists_.empty() &&
+        lexer_.SkipRestOfLine(order_only_lists_[last_order_only_].text)) {
+      known_order_only = &order_only_lists_[last_order_only_].nodes;
     } else {
-      order_only = paths_.ReadPaths(&lexer_, err);
-      if (order_only < 0)
-        return false;
+      order_only_text = lexer_.RestOfLine();
+      auto known = order_only_index_.find(order_only_text);
+      if (known != order_only_index_.end()) {
+        last_order_only_ = known->second;
+        known_order_only = &order_only_lists_[last_order_only_].nodes;
+        lexer_.SkipTo(order_only_text.end());
+      } else {
+        order_only = paths_.ReadPaths(&lexer_, err);
+        if (order_only < 0)
+          return false;
+      }
     }
   }
   size_t num_ins = paths_.size() - num_outs;
@@ -391,8 +399,11 @@ bool ManifestParser::ParseEdge(std::string* err) {
       node->AddOutEdge(edge);
     }
   } else if (order_only > 0 && IsReusablePathList(order_only_text)) {
-    order_only_lists_[order_only_text].assign(
-        edge->inputs_.end() - order_only, edge->inputs_.end());
+    last_order_only_ = order_only_lists_.size();
+    order_only_index_[order_only_text] = last_order_only_;
+    order_only_lists_.push_back(
+        { order_only_text, std::vector<Node*>(edge->inputs_.end() - order_only,
+                                              edge->inputs_.end()) });
   }
   edge->implicit_deps_ = implicit;
   edge->order_only_deps_ = order_only;

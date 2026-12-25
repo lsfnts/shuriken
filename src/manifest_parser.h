@@ -106,10 +106,17 @@ struct ManifestParser : public Parser {
   std::unique_ptr<ManifestParser> subparser_;
   PathsReader paths_;
 
-  // Maps the text of an order-only list to its nodes. Generators such as Meson
-  // repeat the same long list on every compile edge. The keys point into the
-  // input, so this only lives as long as one Parse() call.
-  ExternalStringHashMap<std::vector<Node*>>::Type order_only_lists_;
+  // The order-only lists seen so far. Generators such as Meson repeat the same
+  // long list on every compile edge, mostly right after each other, so the last
+  // one is tried first; that takes no hashing. The texts point into the input,
+  // so these only live as long as one Parse() call.
+  struct OrderOnlyList {
+    StringPiece text;
+    std::vector<Node*> nodes;
+  };
+  std::vector<OrderOnlyList> order_only_lists_;
+  ExternalStringHashMap<size_t>::Type order_only_index_;
+  size_t last_order_only_ = 0;
 };
 
 #endif  // NINJA_MANIFEST_PARSER_H_

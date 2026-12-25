@@ -332,7 +332,7 @@ if platform.is_msvc():
     cflags = ['/showIncludes',
               '/nologo',  # Don't print startup banner.
               '/utf-8',
-              '/std:c++17',
+              '/std:c++20',
               '/Zi',  # Create pdb with debug info.
               '/W4',  # Highest warning level.
               '/WX',  # Warnings as errors.
@@ -364,7 +364,7 @@ else:
               '-Wno-unused-parameter',
               '-fno-rtti',
               '-fno-exceptions',
-              '-std=c++17',
+              '-std=c++20',
               '-fvisibility=hidden', '-pipe',
               '-DNINJA_PYTHON="%s"' % options.with_python]
     if options.warnings_as_errors:
@@ -558,6 +558,7 @@ for name in ['build',
              'missing_deps',
              'parser',
              'real_command_runner',
+             'simd_bytes',
              'state',
              'status_printer',
              'string_piece_util',
@@ -660,6 +661,7 @@ if gtest_src_dir:
         'lexer_test',
         'manifest_parser_test',
         'ninja_test',
+        'simd_bytes_test',
         'state_test',
         'string_piece_util_test',
         'subprocess_test',

@@ -15,6 +15,7 @@
 #ifndef NINJA_LEXER_H_
 #define NINJA_LEXER_H_
 
+#include "simd_bytes.h"
 #include "string_piece.h"
 
 // Windows may #define ERROR.
@@ -98,17 +99,27 @@ struct Lexer {
   /// Continue reading at \a pos, which must be inside the current input.
   void SkipTo(const char* pos) { ofs_ = pos; }
 
+  /// If the rest of the line is exactly \a text, skip it, up to the newline.
+  bool SkipRestOfLine(StringPiece text) {
+    const size_t left = input_.str_ + input_.len_ - ofs_;
+    if (left <= text.len_ || ofs_[text.len_] != '\n' ||
+        !SimdBytes::Get().equal(ofs_, text.str_, text.len_))
+      return false;
+    ofs_ += text.len_;
+    return true;
+  }
+
   /// If the rest of the line has nothing that ReadVarValue() would need to
   /// unescape or reject, read all of it including the newline.
   bool ReadPlainVarValue(StringPiece* value) {
-    StringPiece line = RestOfLine();
-    if (line.empty() || memchr(line.str_, '$', line.len_) ||
-        memchr(line.str_, '\r', line.len_) ||
-        memchr(line.str_, '\0', line.len_))
+    const size_t left = input_.str_ + input_.len_ - ofs_;
+    bool special = false;
+    const size_t len = SimdBytes::Get().find_newline(ofs_, left, &special);
+    if (special || len == 0 || len == left)
       return false;
-    last_token_ = line.end();
-    ofs_ = line.end() + 1;
-    *value = line;
+    *value = StringPiece(ofs_, len);
+    last_token_ = ofs_ + len;
+    ofs_ = last_token_ + 1;
     return true;
   }
 

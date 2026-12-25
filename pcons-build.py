@@ -45,7 +45,7 @@ ibm_i = system in ("AIX", "OS400")
 
 project = Project("ninja")
 env = project.Environment(toolchain="c")
-env.cxx.set_standard("c++17")
+env.cxx.set_standard("c++20")
 variant = get_variant(default="release")
 env.set_variant(variant)
 
@@ -180,6 +180,7 @@ core_sources = [
         "missing_deps",
         "parser",
         "real_command_runner",
+        "simd_bytes",
         "state",
         "status_printer",
         "string_piece_util",
@@ -321,6 +322,7 @@ if gtest is not None:
             "manifest_parser_test",
             "missing_deps_test",
             "ninja_test",
+            "simd_bytes_test",
             "state_test",
             "string_piece_test",
             "string_piece_util_test",
