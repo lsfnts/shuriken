@@ -87,6 +87,31 @@ struct Lexer {
     return ReadEvalString(value, false, err);
   }
 
+  /// The unread input up to, but excluding, the next '\n'. Empty if there is
+  /// no newline left.
+  StringPiece RestOfLine() const {
+    const char* end = static_cast<const char*>(
+        memchr(ofs_, '\n', input_.str_ + input_.len_ - ofs_));
+    return end ? StringPiece(ofs_, end - ofs_) : StringPiece(ofs_, 0);
+  }
+
+  /// Continue reading at \a pos, which must be inside the current input.
+  void SkipTo(const char* pos) { ofs_ = pos; }
+
+  /// If the rest of the line has nothing that ReadVarValue() would need to
+  /// unescape or reject, read all of it including the newline.
+  bool ReadPlainVarValue(StringPiece* value) {
+    StringPiece line = RestOfLine();
+    if (line.empty() || memchr(line.str_, '$', line.len_) ||
+        memchr(line.str_, '\r', line.len_) ||
+        memchr(line.str_, '\0', line.len_))
+      return false;
+    last_token_ = line.end();
+    ofs_ = line.end() + 1;
+    *value = line;
+    return true;
+  }
+
   /// Construct an error message with context.
   bool Error(const std::string& message, std::string* err);
 

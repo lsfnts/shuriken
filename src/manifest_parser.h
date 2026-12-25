@@ -21,8 +21,10 @@
 #include <vector>
 
 #include "eval_env.h"
+#include "hash_map.h"
 
 struct BindingEnv;
+struct Node;
 
 enum DupeEdgeAction {
   kDupeEdgeActionWarn,
@@ -103,6 +105,11 @@ struct ManifestParser : public Parser {
   // subparser_ is also reused to get better reuse out of paths_.
   std::unique_ptr<ManifestParser> subparser_;
   PathsReader paths_;
+
+  // Maps the text of an order-only list to its nodes. Generators such as Meson
+  // repeat the same long list on every compile edge. The keys point into the
+  // input, so this only lives as long as one Parse() call.
+  ExternalStringHashMap<std::vector<Node*>>::Type order_only_lists_;
 };
 
 #endif  // NINJA_MANIFEST_PARSER_H_

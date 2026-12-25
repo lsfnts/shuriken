@@ -29,6 +29,26 @@
 
 using namespace std;
 
+namespace {
+
+/// Whether an order-only list means the same nodes wherever it appears, i.e.
+/// it has no variable references, and nothing but paths in it.
+bool IsReusablePathList(StringPiece text) {
+  if (text.empty())
+    return false;
+  for (const char* p = text.begin(); p != text.end(); ++p) {
+    if (*p == '|' || *p == '\r' || *p == '\0')
+      return false;
+    if (*p == '$') {
+      if (++p == text.end() || (*p != ':' && *p != ' ' && *p != '$'))
+        return false;
+    }
+  }
+  return true;
+}
+
+}  // namespace
+
 ManifestParser::ManifestParser(State* state, FileReader* file_reader,
                                ManifestParserOptions options)
     : Parser(state, file_reader),
@@ -43,6 +63,7 @@ std::string ManifestParser::LookupVariable(const std::string& varname) {
 bool ManifestParser::Parse(const string& filename, const string& input,
                            string* err) {
   lexer_.Start(filename, input);
+  order_only_lists_.clear();
 
   for (;;) {
     Lexer::Token token = lexer_.ReadToken();
@@ -187,6 +208,11 @@ bool ManifestParser::ParseLet(string* key, EvalString* value, string* err) {
     return lexer_.Error("expected variable name", err);
   if (!ExpectToken(Lexer::EQUALS, err))
     return false;
+  StringPiece plain;
+  if (lexer_.ReadPlainVarValue(&plain)) {
+    value->AddText(plain);
+    return true;
+  }
   if (!lexer_.ReadVarValue(value, err))
     return false;
   return true;
@@ -276,10 +302,19 @@ bool ManifestParser::ParseEdge(std::string* err) {
 
   // Add all order-only deps.
   int order_only = 0;
+  StringPiece order_only_text;
+  const std::vector<Node*>* known_order_only = nullptr;
   if (lexer_.PeekToken(Lexer::PIPE2)) {
-    order_only = paths_.ReadPaths(&lexer_, err);
-    if (order_only < 0)
-      return false;
+    order_only_text = lexer_.RestOfLine();
+    auto known = order_only_lists_.find(order_only_text);
+    if (known != order_only_lists_.end()) {
+      known_order_only = &known->second;
+      lexer_.SkipTo(order_only_text.end());
+    } else {
+      order_only = paths_.ReadPaths(&lexer_, err);
+      if (order_only < 0)
+        return false;
+    }
   }
   size_t num_ins = paths_.size() - num_outs;
 
@@ -340,13 +375,24 @@ bool ManifestParser::ParseEdge(std::string* err) {
   }
   edge->implicit_outs_ = implicit_outs;
 
-  edge->inputs_.reserve(num_ins);
+  edge->inputs_.reserve(num_ins +
+                        (known_order_only ? known_order_only->size() : 0));
   for (size_t i = num_outs; i < num_outs + num_ins; ++i) {
     paths_[i].Evaluate(env, &path);
     if (path.empty())
       return lexer_.Error("empty path", err);
     CanonicalizePath(&path, &slash_bits);
     state_->AddIn(edge, path, slash_bits);
+  }
+  if (known_order_only) {
+    order_only = static_cast<int>(known_order_only->size());
+    for (Node* node : *known_order_only) {
+      edge->inputs_.push_back(node);
+      node->AddOutEdge(edge);
+    }
+  } else if (order_only > 0 && IsReusablePathList(order_only_text)) {
+    order_only_lists_[order_only_text].assign(
+        edge->inputs_.end() - order_only, edge->inputs_.end());
   }
   edge->implicit_deps_ = implicit;
   edge->order_only_deps_ = order_only;
