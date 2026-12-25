@@ -15,8 +15,9 @@
 #ifndef NINJA_DISK_INTERFACE_H_
 #define NINJA_DISK_INTERFACE_H_
 
-#include <map>
 #include <string>
+#include <unordered_map>
+#include <vector>
 
 #include "timestamp.h"
 
@@ -84,6 +85,10 @@ struct RealDiskInterface : public DiskInterface {
   /// Whether stat information can be cached.  Only has an effect on Windows.
   void AllowStatCache(bool allow);
 
+  /// List the directories of all of \a paths on several threads, to have them
+  /// in the stat cache.  Only has an effect on Windows, if caching is allowed.
+  void PrefetchStatCache(const std::vector<const std::string*>& paths);
+
 #ifdef _WIN32
   /// Whether long paths are enabled.  Only has an effect on Windows.
   bool AreLongPathsEnabled() const;
@@ -97,10 +102,8 @@ struct RealDiskInterface : public DiskInterface {
   /// Whether long paths are enabled.
   bool long_paths_enabled_;
 
-  typedef std::map<std::string, TimeStamp> DirCache;
-  // TODO: Neither a map nor a hashmap seems ideal here.  If the statcache
-  // works out, come up with a better data structure.
-  typedef std::map<std::string, DirCache> Cache;
+  typedef std::unordered_map<std::string, TimeStamp> DirCache;
+  typedef std::unordered_map<std::string, DirCache> Cache;
   mutable Cache cache_;
 #endif
 };

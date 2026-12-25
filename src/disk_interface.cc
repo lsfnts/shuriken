@@ -26,7 +26,9 @@
 #include <direct.h>  // _mkdir
 #include <windows.h>
 
+#include <atomic>
 #include <sstream>
+#include <thread>
 #else
 #include <unistd.h>
 #endif
@@ -123,8 +125,29 @@ bool IsWindows7OrLater() {
       &version_info, VER_MAJORVERSION | VER_MINORVERSION, comparison);
 }
 
-bool StatAllFilesInDir(const string& dir, map<string, TimeStamp>* stamps,
-                       string* err) {
+/// Convert to lower case, the way both keys of the stat cache are stored.
+/// Unlike ::tolower() this doesn't look at the locale, which ninja never sets.
+void ToLowerAscii(string* s) {
+  for (char& c : *s) {
+    if (c >= 'A' && c <= 'Z')
+      c += 'a' - 'A';
+  }
+}
+
+/// Split \a path into the directory to list and the lower case name in it.
+void SplitForStatCache(const string& path, string* dir, string* base) {
+  *dir = DirName(path);
+  base->assign(path, dir->empty() ? 0 : dir->size() + 1, string::npos);
+  if (*base == "..") {
+    // StatAllFilesInDir does not report any information for base = "..".
+    *base = ".";
+    *dir = path;
+  }
+  ToLowerAscii(base);
+}
+
+bool StatAllFilesInDir(const string& dir,
+                       unordered_map<string, TimeStamp>* stamps, string* err) {
   // FindExInfoBasic is 30% faster than FindExInfoStandard.
   static bool can_use_basic_info = IsWindows7OrLater();
   // This is not in earlier SDKs.
@@ -134,7 +157,8 @@ bool StatAllFilesInDir(const string& dir, map<string, TimeStamp>* stamps,
       can_use_basic_info ? kFindExInfoBasic : FindExInfoStandard;
   WIN32_FIND_DATAA ffd;
   HANDLE find_handle = FindFirstFileExA((dir + "\\*").c_str(), level, &ffd,
-                                        FindExSearchNameMatch, NULL, 0);
+                                        FindExSearchNameMatch, NULL,
+                                        FIND_FIRST_EX_LARGE_FETCH);
 
   if (find_handle == INVALID_HANDLE_VALUE) {
     DWORD win_err = GetLastError();
@@ -152,10 +176,7 @@ bool StatAllFilesInDir(const string& dir, map<string, TimeStamp>* stamps,
       continue;
     }
 
-    transform(lowername.begin(), lowername.end(), lowername.begin(),
-              [](unsigned char c) {
-                return static_cast<char>(::tolower(c));
-              });
+    ToLowerAscii(&lowername);
 
     if (ffd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) {
       // File is a symlink, stat the linked file.
@@ -231,20 +252,10 @@ TimeStamp RealDiskInterface::Stat(const string& path, string* err) const {
   if (!use_cache_)
     return StatSingleFile(path, err);
 
-  string dir = DirName(path);
-  string base(path.substr(dir.size() ? dir.size() + 1 : 0));
-  if (base == "..") {
-    // StatAllFilesInDir does not report any information for base = "..".
-    base = ".";
-    dir = path;
-  }
-
+  string dir, base;
+  SplitForStatCache(path, &dir, &base);
   string dir_lowercase = dir;
-  auto to_lower = [](unsigned char c) {
-    return static_cast<char>(::tolower(c));
-  };
-  transform(dir.begin(), dir.end(), dir_lowercase.begin(), to_lower);
-  transform(base.begin(), base.end(), base.begin(), to_lower);
+  ToLowerAscii(&dir_lowercase);
 
   Cache::iterator ci = cache_.find(dir_lowercase);
   if (ci == cache_.end()) {
@@ -399,6 +410,60 @@ void RealDiskInterface::AllowStatCache(bool allow) {
   use_cache_ = allow;
   if (!use_cache_)
     cache_.clear();
+#endif
+}
+
+void RealDiskInterface::PrefetchStatCache(const vector<const string*>& paths) {
+#ifdef _WIN32
+  if (!use_cache_)
+    return;
+
+  struct Job {
+    string dir;
+    DirCache* result;
+    bool ok;
+  };
+  vector<Job> jobs;
+  string dir, base;
+  for (const string* path : paths) {
+    if (!AreLongPathsEnabled() && path->size() > MAX_PATH)
+      continue;  // Stat() reports this one.
+    SplitForStatCache(*path, &dir, &base);
+    string key = dir;
+    ToLowerAscii(&key);
+    auto added = cache_.emplace(std::move(key), DirCache());
+    if (added.second)
+      jobs.push_back(Job{ dir, &added.first->second, false });
+  }
+
+  // Listing directories is mostly time spent in the kernel, and scales well
+  // to a few threads.
+  std::atomic<size_t> next(0);
+  auto work = [&]() {
+    for (size_t i; (i = next++) < jobs.size();) {
+      string err;
+      jobs[i].ok = StatAllFilesInDir(jobs[i].dir.empty() ? "." : jobs[i].dir,
+                                     jobs[i].result, &err);
+    }
+  };
+  size_t thread_count = std::min<size_t>(
+      { 8, std::thread::hardware_concurrency(), jobs.size() / 16 });
+  vector<std::thread> threads;
+  for (size_t i = 1; i < thread_count; ++i)
+    threads.emplace_back(work);
+  work();
+  for (std::thread& thread : threads)
+    thread.join();
+
+  // Forget about failures, so that Stat() tries again and reports them.
+  for (Job& job : jobs) {
+    if (!job.ok) {
+      ToLowerAscii(&job.dir);
+      cache_.erase(job.dir);
+    }
+  }
+#else
+  (void)paths;
 #endif
 }
 

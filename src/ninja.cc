@@ -1755,6 +1755,14 @@ ExitStatus NinjaMain::RunBuild(int argc, char** argv, Status* status) {
   }
 
   disk_interface_.AllowStatCache(g_experimental_statcache);
+  {
+    METRIC_RECORD("stat prefetch");
+    std::vector<const std::string*> paths;
+    paths.reserve(state_.paths_.size());
+    for (const auto& path_and_node : state_.paths_)
+      paths.push_back(&path_and_node.second->path());
+    disk_interface_.PrefetchStatCache(paths);
+  }
 
   // Setup jobserver pool and client if needed.
   JobserverState jobserver_state(config_, status);
