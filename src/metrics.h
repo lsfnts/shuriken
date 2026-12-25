@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_METRICS_H_
-#define NINJA_METRICS_H_
+#ifndef SHURIKEN_METRICS_H_
+#define SHURIKEN_METRICS_H_
 
 #include <string>
 #include <vector>
@@ -94,4 +94,4 @@ struct Stopwatch {
 
 extern Metrics* g_metrics;
 
-#endif // NINJA_METRICS_H_
+#endif // SHURIKEN_METRICS_H_

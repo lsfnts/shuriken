@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_MANIFEST_PARSER_H_
-#define NINJA_MANIFEST_PARSER_H_
+#ifndef SHURIKEN_MANIFEST_PARSER_H_
+#define SHURIKEN_MANIFEST_PARSER_H_
 
 #include "parser.h"
 
@@ -121,4 +121,4 @@ struct ManifestParser : public Parser {
   size_t last_order_only_ = 0;
 };
 
-#endif  // NINJA_MANIFEST_PARSER_H_
+#endif  // SHURIKEN_MANIFEST_PARSER_H_

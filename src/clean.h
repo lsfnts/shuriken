@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_CLEAN_H_
-#define NINJA_CLEAN_H_
+#ifndef SHURIKEN_CLEAN_H_
+#define SHURIKEN_CLEAN_H_
 
 #include <set>
 #include <string>
@@ -108,4 +108,4 @@ struct Cleaner {
   int status_;
 };
 
-#endif  // NINJA_CLEAN_H_
+#endif  // SHURIKEN_CLEAN_H_

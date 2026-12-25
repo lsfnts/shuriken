@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_SIMD_BYTES_H_
-#define NINJA_SIMD_BYTES_H_
+#ifndef SHURIKEN_SIMD_BYTES_H_
+#define SHURIKEN_SIMD_BYTES_H_
 
 #include <stddef.h>
 #include <stdint.h>
@@ -58,4 +58,4 @@ struct SimdBytes {
   static const SimdBytes* const active_;
 };
 
-#endif  // NINJA_SIMD_BYTES_H_
+#endif  // SHURIKEN_SIMD_BYTES_H_

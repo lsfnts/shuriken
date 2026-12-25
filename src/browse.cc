@@ -24,19 +24,19 @@
 
 using namespace std;
 
-void RunBrowsePython(State* state, const char* ninja_command,
+void RunBrowsePython(State* state, const char* shuriken_command,
                      const char* input_file, int argc, char* argv[]) {
   // Fork off a Python process and have it run our code via its stdin.
   // (Actually the Python process becomes the parent.)
   int pipefd[2];
   if (pipe(pipefd) < 0) {
-    perror("ninja: pipe");
+    perror("shuriken: pipe");
     return;
   }
 
   pid_t pid = fork();
   if (pid < 0) {
-    perror("ninja: fork");
+    perror("shuriken: fork");
     return;
   }
 
@@ -44,15 +44,15 @@ void RunBrowsePython(State* state, const char* ninja_command,
     close(pipefd[1]);
     do {
       if (dup2(pipefd[0], 0) < 0) {
-        perror("ninja: dup2");
+        perror("shuriken: dup2");
         break;
       }
 
       std::vector<const char *> command;
-      command.push_back(NINJA_PYTHON);
+      command.push_back(SHURIKEN_PYTHON);
       command.push_back("-");
-      command.push_back("--ninja-command");
-      command.push_back(ninja_command);
+      command.push_back("--shuriken-command");
+      command.push_back(shuriken_command);
       command.push_back("-f");
       command.push_back(input_file);
       for (int i = 0; i < argc; i++) {
@@ -61,9 +61,9 @@ void RunBrowsePython(State* state, const char* ninja_command,
       command.push_back(NULL);
       execvp(command[0], const_cast<char**>(&command[0]));
       if (errno == ENOENT) {
-        printf("ninja: %s is required for the browse tool\n", NINJA_PYTHON);
+        printf("shuriken: %s is required for the browse tool\n", SHURIKEN_PYTHON);
       } else {
-        perror("ninja: execvp");
+        perror("shuriken: execvp");
       }
     } while (false);
     _exit(1);
@@ -78,7 +78,7 @@ void RunBrowsePython(State* state, const char* ninja_command,
     auto kBrowsePyLength = sizeof(kBrowsePy) - 1;
     ssize_t len = write(pipefd[1], kBrowsePy, kBrowsePyLength);
     if (len < (ssize_t)kBrowsePyLength)
-      perror("ninja: write");
+      perror("shuriken: write");
     close(pipefd[1]);
     exit(0);
   }

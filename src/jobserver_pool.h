@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_JOBSERVER_POOL_H_
-#define NINJA_JOBSERVER_POOL_H_
+#ifndef SHURIKEN_JOBSERVER_POOL_H_
+#define SHURIKEN_JOBSERVER_POOL_H_
 
 #include <cstddef>
 #include <memory>
@@ -44,4 +44,4 @@ class JobserverPool {
   virtual std::string GetEnvMakeFlagsValue() const = 0;
 };
 
-#endif  // NINJA_JOBSERVER_POOL_H_
+#endif  // SHURIKEN_JOBSERVER_POOL_H_

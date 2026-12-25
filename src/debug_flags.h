@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_EXPLAIN_H_
-#define NINJA_EXPLAIN_H_
+#ifndef SHURIKEN_EXPLAIN_H_
+#define SHURIKEN_EXPLAIN_H_
 
 #include <stdio.h>
 
@@ -28,4 +28,4 @@ extern bool g_keep_rsp;
 
 extern bool g_experimental_statcache;
 
-#endif // NINJA_EXPLAIN_H_
+#endif // SHURIKEN_EXPLAIN_H_

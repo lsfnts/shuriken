@@ -1,4 +1,4 @@
-#compdef ninja
+#compdef shuriken
 # Copyright 2011 Google Inc. All Rights Reserved.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -13,10 +13,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Add the following to your .zshrc to tab-complete ninja targets
-#   fpath=(path/to/ninja/misc/zsh-completion $fpath)
+# Add the following to your .zshrc to tab-complete shuriken targets
+#   fpath=(path/to/shuriken/misc/zsh-completion $fpath)
 
-(( $+functions[_ninja-get-targets] )) || _ninja-get-targets() {
+(( $+functions[_shuriken-get-targets] )) || _shuriken-get-targets() {
   dir="."
   if [ -n "${opt_args[-C]}" ];
   then
@@ -27,41 +27,41 @@
   then
     eval file="${opt_args[-f]}"
   fi
-  targets_command="ninja -f \"${file}\" -C \"${dir}\" -t targets all"
+  targets_command="shuriken -f \"${file}\" -C \"${dir}\" -t targets all"
   eval ${targets_command} 2>/dev/null | cut -d: -f1
 }
 
-(( $+functions[_ninja-get-tools] )) || _ninja-get-tools() {
+(( $+functions[_shuriken-get-tools] )) || _shuriken-get-tools() {
   # remove the first line; remove the leading spaces; replace spaces with colon
-  ninja -t list 2> /dev/null | sed -e '1d;s/^ *//;s/ \+/:/'
+  shuriken -t list 2> /dev/null | sed -e '1d;s/^ *//;s/ \+/:/'
 }
 
-(( $+functions[_ninja-get-modes] )) || _ninja-get-modes() {
+(( $+functions[_shuriken-get-modes] )) || _shuriken-get-modes() {
   # remove the first line; remove the last line; remove the leading spaces; replace spaces with colon
-  ninja -d list 2> /dev/null | sed -e '1d;$d;s/^ *//;s/ \+/:/'
+  shuriken -d list 2> /dev/null | sed -e '1d;$d;s/^ *//;s/ \+/:/'
 }
 
-(( $+functions[_ninja-modes] )) || _ninja-modes() {
+(( $+functions[_shuriken-modes] )) || _shuriken-modes() {
   local -a modes
-  modes=(${(fo)"$(_ninja-get-modes)"})
+  modes=(${(fo)"$(_shuriken-get-modes)"})
   _describe 'modes' modes
 }
 
-(( $+functions[_ninja-tools] )) || _ninja-tools() {
+(( $+functions[_shuriken-tools] )) || _shuriken-tools() {
   local -a tools
-  tools=(${(fo)"$(_ninja-get-tools)"})
+  tools=(${(fo)"$(_shuriken-get-tools)"})
   _describe 'tools' tools
 }
 
-(( $+functions[_ninja-targets] )) || _ninja-targets() {
+(( $+functions[_shuriken-targets] )) || _shuriken-targets() {
   local -a targets
-  targets=(${(fo)"$(_ninja-get-targets)"})
+  targets=(${(fo)"$(_shuriken-get-targets)"})
   _describe 'targets' targets
 }
 
 _arguments \
   '(- *)'{-h,--help}'[Show help]' \
-  '(- *)--version[Print ninja version]' \
+  '(- *)--version[Print shuriken version]' \
   '-C+[Change to directory before doing anything else]:directories:_directories' \
   '-f+[Specify input build file (default=build.ninja)]:files:_files' \
   '-j+[Run N jobs in parallel (default=number of CPUs available)]:number of jobs' \
@@ -70,6 +70,6 @@ _arguments \
   '-n[Dry run (do not run commands but act like they succeeded)]' \
   '(-v --verbose --quiet)'{-v,--verbose}'[Show all command lines while building]' \
   "(-v --verbose --quiet)--quiet[Don't show progress status, just command output]" \
-  '-d+[Enable debugging (use -d list to list modes)]:modes:_ninja-modes' \
-  '-t+[Run a subtool (use -t list to list subtools)]:tools:_ninja-tools' \
-  '*::targets:_ninja-targets'
+  '-d+[Enable debugging (use -d list to list modes)]:modes:_shuriken-modes' \
+  '-t+[Run a subtool (use -t list to list subtools)]:tools:_shuriken-tools' \
+  '*::targets:_shuriken-targets'

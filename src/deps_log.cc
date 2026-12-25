@@ -285,7 +285,7 @@ LoadStatus DepsLog::Load(const string& path, State* state, string* err) {
       Node* node = state->GetNode(subpath, 0);
 
       // Check that the expected index matches the actual index. This can only
-      // happen if two ninja processes write to the same deps log concurrently.
+      // happen if two shuriken processes write to the same deps log concurrently.
       // (This uses unary complement to make the checksum look less like a
       // dependency record entry.)
       unsigned checksum = *reinterpret_cast<unsigned*>(buf + size - 4);

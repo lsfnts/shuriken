@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_EXIT_STATUS_H_
-#define NINJA_EXIT_STATUS_H_
+#ifndef SHURIKEN_EXIT_STATUS_H_
+#define SHURIKEN_EXIT_STATUS_H_
 
 // The underlying type of the ExitStatus enum, used to represent a platform-specific
 // process exit code.
@@ -30,4 +30,4 @@ enum ExitStatus : EXIT_STATUS_TYPE {
   ExitInterrupted=130,
 };
 
-#endif  // NINJA_EXIT_STATUS_H_
+#endif  // SHURIKEN_EXIT_STATUS_H_

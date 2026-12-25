@@ -257,16 +257,16 @@ void StatusPrinter::BuildEdgeFinished(Edge* edge, int64_t start_time_millis,
     _setmode(_fileno(stdout), _O_BINARY);
 #endif
 
-    // ninja sets stdout and stderr of subprocesses to a pipe, to be able to
+    // shuriken sets stdout and stderr of subprocesses to a pipe, to be able to
     // check if the output is empty. Some compilers, e.g. clang, check
     // isatty(stderr) to decide if they should print colored output.
-    // To make it possible to use colored output with ninja, subprocesses should
+    // To make it possible to use colored output with shuriken, subprocesses should
     // be run with a flag that forces them to always print color escape codes.
-    // To make sure these escape codes don't show up in a file if ninja's output
-    // is piped to a file, ninja strips ansi escape codes again if it's not
+    // To make sure these escape codes don't show up in a file if shuriken's output
+    // is piped to a file, shuriken strips ansi escape codes again if it's not
     // writing to a |smart_terminal_|.
     // (Launching subprocesses in pseudo ttys doesn't work because there are
-    // only a few hundred available on some systems, and ninja can launch
+    // only a few hundred available on some systems, and shuriken can launch
     // thousands of parallel compile commands.)
     if (printer_.supports_color() || output.find('\x1b') == std::string::npos) {
       printer_.PrintOnNewLine(output);

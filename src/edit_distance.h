@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_EDIT_DISTANCE_H_
-#define NINJA_EDIT_DISTANCE_H_
+#ifndef SHURIKEN_EDIT_DISTANCE_H_
+#define SHURIKEN_EDIT_DISTANCE_H_
 
 #include "string_piece.h"
 
@@ -22,4 +22,4 @@ int EditDistance(const StringPiece& s1,
                  bool allow_replacements = true,
                  int max_edit_distance = 0);
 
-#endif  // NINJA_EDIT_DISTANCE_H_
+#endif  // SHURIKEN_EDIT_DISTANCE_H_

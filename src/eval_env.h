@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_EVAL_ENV_H_
-#define NINJA_EVAL_ENV_H_
+#ifndef SHURIKEN_EVAL_ENV_H_
+#define SHURIKEN_EVAL_ENV_H_
 
 #include <map>
 #include <memory>
@@ -131,4 +131,4 @@ private:
   BindingEnv* parent_;
 };
 
-#endif  // NINJA_EVAL_ENV_H_
+#endif  // SHURIKEN_EVAL_ENV_H_

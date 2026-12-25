@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_TIMESTAMP_H_
-#define NINJA_TIMESTAMP_H_
+#ifndef SHURIKEN_TIMESTAMP_H_
+#define SHURIKEN_TIMESTAMP_H_
 
 #ifdef _WIN32
 #include "win32port.h"
@@ -30,4 +30,4 @@
 // and on Windows we use a different value.  Both fit in an int64.
 typedef int64_t TimeStamp;
 
-#endif  // NINJA_TIMESTAMP_H_
+#endif  // SHURIKEN_TIMESTAMP_H_

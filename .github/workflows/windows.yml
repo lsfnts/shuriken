@@ -27,34 +27,34 @@ jobs:
     - name: Install dependencies
       run: choco install re2c
 
-    - name: Build ninja
+    - name: Build shuriken
       shell: bash
       run: |
         cmake -Bbuild -A ${{ matrix.arch }} -DCMAKE_COMPILE_WARNING_AS_ERROR=1
         cmake --build build --parallel --config Debug
         cmake --build build --parallel --config Release
 
-    - name: Test ninja (Debug)
+    - name: Test shuriken (Debug)
       if: matrix.arch != 'arm64'
-      run: .\ninja_test.exe
+      run: .\shuriken_test.exe
       working-directory: build/Debug
 
-    - name: Test ninja (Release)
+    - name: Test shuriken (Release)
       if: matrix.arch != 'arm64'
-      run: .\ninja_test.exe
+      run: .\shuriken_test.exe
       working-directory: build/Release
 
-    - name: Create ninja archive
+    - name: Create shuriken archive
       shell: bash
       run: |
         mkdir artifact
         7z a artifact/shuriken-win${{ matrix.suffix }}.zip ./build/Release/shuriken.exe
 
-    # Upload ninja binary archive as an artifact
+    # Upload shuriken binary archive as an artifact
     - name: Upload artifact
       uses: actions/upload-artifact@v7
       with:
-        name: ninja-binary-archives${{ matrix.suffix }}
+        name: shuriken-binary-archives${{ matrix.suffix }}
         path: artifact
 
     - name: Upload release asset

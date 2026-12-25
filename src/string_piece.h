@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_STRINGPIECE_H_
-#define NINJA_STRINGPIECE_H_
+#ifndef SHURIKEN_STRINGPIECE_H_
+#define SHURIKEN_STRINGPIECE_H_
 
 #include <string>
 
@@ -87,4 +87,4 @@ struct StringPiece {
   size_t len_;
 };
 
-#endif  // NINJA_STRINGPIECE_H_
+#endif  // SHURIKEN_STRINGPIECE_H_

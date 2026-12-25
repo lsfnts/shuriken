@@ -255,7 +255,7 @@ struct ScopedSemaphoreHandle {
 TEST(Jobserver, Win32SemaphoreClient) {
   // Create semaphore with initial token count.
   const size_t kExplicitCount = 10;
-  const char kSemaphoreName[] = "ninja_test_jobserver_semaphore";
+  const char kSemaphoreName[] = "shuriken_test_jobserver_semaphore";
   ScopedSemaphoreHandle handle(
       ::CreateSemaphoreA(NULL, static_cast<DWORD>(kExplicitCount),
                          static_cast<DWORD>(kExplicitCount), kSemaphoreName));
@@ -318,7 +318,7 @@ TEST(Jobserver, Win32SemaphoreClient) {
 #else   // !_WIN32
 TEST(Jobserver, PosixFifoClient) {
   ScopedTempDir temp_dir;
-  temp_dir.CreateAndEnter("ninja_test_jobserver_fifo");
+  temp_dir.CreateAndEnter("shuriken_test_jobserver_fifo");
 
   // Create the Fifo, then write kSlotCount slots into it.
   std::string fifo_path = temp_dir.temp_dir_name_ + "fifo";
@@ -371,7 +371,7 @@ TEST(Jobserver, PosixFifoClient) {
 
 TEST(Jobserver, PosixFifoClientWithWrongPath) {
   ScopedTempDir temp_dir;
-  temp_dir.CreateAndEnter("ninja_test_jobserver_fifo");
+  temp_dir.CreateAndEnter("shuriken_test_jobserver_fifo");
 
   // Create a regular file.
   std::string file_path = temp_dir.temp_dir_name_ + "not_a_fifo";

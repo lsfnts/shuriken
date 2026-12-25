@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_STRINGPIECE_UTIL_H_
-#define NINJA_STRINGPIECE_UTIL_H_
+#ifndef SHURIKEN_STRINGPIECE_UTIL_H_
+#define SHURIKEN_STRINGPIECE_UTIL_H_
 
 #include <string>
 #include <vector>
@@ -42,4 +42,4 @@ struct StringPieceLess {
   bool operator()(StringPiece lhs, StringPiece rhs) const;
 };
 
-#endif  // NINJA_STRINGPIECE_UTIL_H_
+#endif  // SHURIKEN_STRINGPIECE_UTIL_H_

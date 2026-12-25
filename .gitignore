@@ -13,7 +13,7 @@
 /elide_middle_perftest
 /depfile_parser_perftest
 /hash_collision_bench
-/ninja_test
+/shuriken_test
 /manifest_parser_perftest
 /graph.png
 /doc/manual.html

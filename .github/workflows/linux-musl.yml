@@ -33,33 +33,33 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Install ninja build optional dependencies
+      - name: Install shuriken build optional dependencies
         run: apk update && apk add -u --no-cache python3 build-base cmake re2c
 
-      - name: Configure ninja build
+      - name: Configure shuriken build
         if: matrix.build_method == 'cmake'
         run: cmake -B build -D CMAKE_BUILD_TYPE="Release" -D CMAKE_COMPILE_WARNING_AS_ERROR="ON"
 
-      - name: Cmake Build ninja
+      - name: Cmake Build shuriken
         if: matrix.build_method == 'cmake'
         run: cmake --build build --parallel --config Release
 
-      - name: Cmake test ninja
+      - name: Cmake test shuriken
         if: matrix.build_method == 'cmake'
-        run: build/ninja_test --gtest_color=yes
+        run: build/shuriken_test --gtest_color=yes
 
-      - name: Python Build ninja
+      - name: Python Build shuriken
         if: matrix.build_method == 'python'
         run: python3 configure.py --warnings-as-errors --bootstrap --verbose
 
-      - name: Python test ninja
+      - name: Python test shuriken
         if: matrix.build_method == 'python'
         run: |
           ./shuriken all
           python3 misc/ninja_syntax_test.py
           # python3 misc/output_test.py
 
-      - name: Move ninja binary
+      - name: Move shuriken binary
         if: matrix.build_method == 'cmake'
         run: mv -f build/shuriken shuriken
 

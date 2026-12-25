@@ -1,26 +1,31 @@
-The Ninja build system
-======================
+The Shuriken build system
+=========================
 
 
 Introduction
 ------------
 
-Ninja is yet another build system.  It takes as input the
+Shuriken is a fork of https://ninja-build.org/[Ninja], and this is
+Ninja's manual with the name changed.  Shuriken reads the same files as
+Ninja, which are still called Ninja files, and its version numbers are
+those of the Ninja it comes from.
+
+Shuriken is yet another build system.  It takes as input the
 interdependencies of files (typically source code and output
 executables) and orchestrates building them, _quickly_.
 
-Ninja joins a sea of other build systems.  Its distinguishing goal is
+Ninja joined a sea of other build systems.  Its distinguishing goal is
 to be fast.  It is born from
-http://neugierig.org/software/chromium/notes/2011/02/ninja.html[my
-work on the Chromium browser project], which has over 30,000 source
-files and whose other build systems (including one built from custom
-non-recursive Makefiles) would take ten seconds to start building
+http://neugierig.org/software/chromium/notes/2011/02/ninja.html[its
+author's work on the Chromium browser project], which has over 30,000
+source files and whose other build systems (including one built from
+custom non-recursive Makefiles) would take ten seconds to start building
 after changing one file.  Ninja is under a second.
 
 Philosophical overview
 ~~~~~~~~~~~~~~~~~~~~~~
 
-Where other build systems are high-level languages, Ninja aims to be
+Where other build systems are high-level languages, Shuriken aims to be
 an assembler.
 
 Build systems get slow when they need to make decisions.  When you are
@@ -28,11 +33,11 @@ in an edit-compile cycle you want it to be as fast as possible -- you
 want the build system to do the minimum work necessary to figure out
 what needs to be built immediately.
 
-Ninja contains the barest functionality necessary to describe
+Shuriken contains the barest functionality necessary to describe
 arbitrary dependency graphs.  Its lack of syntax makes it impossible
 to express complex decisions.
 
-Instead, Ninja is intended to be used with a separate program
+Instead, Shuriken is intended to be used with a separate program
 generating its input files.  The generator program (like the
 `./configure` found in autotools projects) can analyze system
 dependencies and make as many decisions as possible up front so that
@@ -44,7 +49,7 @@ generator.
 Design goals
 ~~~~~~~~~~~~
 
-Here are the design goals of Ninja:
+Here are the design goals of Shuriken:
 
 * very fast (i.e., instant) incremental builds, even for very large
   projects.
@@ -72,7 +77,7 @@ Some explicit _non-goals_:
   generate your Ninja files using another program_.  This is how we
   can sidestep many policy decisions.
 
-* built-in rules. _Out of the box, Ninja has no rules for
+* built-in rules. _Out of the box, Shuriken has no rules for
   e.g. compiling C code._
 
 * build-time customization of the build. _Options belong in
@@ -81,14 +86,14 @@ Some explicit _non-goals_:
 * build-time decision-making ability such as conditionals or search
   paths. _Making decisions is slow._
 
-To restate, Ninja is faster than other build systems because it is
-painfully simple.  You must tell Ninja exactly what to do when you
+To restate, Shuriken is faster than other build systems because it is
+painfully simple.  You must tell Shuriken exactly what to do when you
 create your project's `.ninja` files.
 
 Comparison to Make
 ~~~~~~~~~~~~~~~~~~
 
-Ninja is closest in spirit and functionality to Make, relying on
+Shuriken is closest in spirit and functionality to Make, relying on
 simple dependencies between file timestamps.
 
 But fundamentally, make has a lot of _features_: suffix rules,
@@ -96,16 +101,16 @@ functions, built-in rules that e.g. search for RCS files when building
 source.  Make's language was designed to be written by humans.  Many
 projects find make alone adequate for their build problems.
 
-In contrast, Ninja has almost no features; just those necessary to get
+In contrast, Shuriken has almost no features; just those necessary to get
 builds correct while punting most complexity to generation of the
-Ninja input files.  Ninja by itself is unlikely to be useful for most
+Shuriken input files.  Shuriken by itself is unlikely to be useful for most
 projects.
 
-Here are some of the features Ninja adds to Make.  (These sorts of
+Here are some of the features Shuriken adds to Make.  (These sorts of
 features can often be implemented using more complicated Makefiles,
 but they are not part of Make itself.)
 
-* Ninja has special support for discovering extra dependencies at build
+* Shuriken has special support for discovering extra dependencies at build
   time, making it easy to get <<ref_headers,header dependencies>>
   correct for C/C++ code.
 
@@ -132,26 +137,26 @@ but they are not part of Make itself.)
   produced the failure.
 
 
-Using Ninja for your project
-----------------------------
+Using Shuriken for your project
+-------------------------------
 
-Ninja currently works on Unix-like systems and Windows. It's seen the
+Shuriken currently works on Unix-like systems and Windows. It's seen the
 most testing on Linux (and has the best performance there) but it runs
 fine on macOS and FreeBSD.
 
-If your project is small, Ninja's speed impact is likely unnoticeable.
-(However, even for small projects it sometimes turns out that Ninja's
+If your project is small, Shuriken's speed impact is likely unnoticeable.
+(However, even for small projects it sometimes turns out that Shuriken's
 limited syntax forces simpler build rules that result in faster
 builds.)  Another way to say this is that if you're happy with the
-edit-compile cycle time of your project already then Ninja won't help.
+edit-compile cycle time of your project already then Shuriken won't help.
 
 There are many other build systems that are more user-friendly or
-featureful than Ninja.  For some recommendations: the Ninja
+featureful than Shuriken.  For some recommendations: the Ninja
 author found http://gittup.org/tup/[the tup build system] influential
 in Ninja's design, and thinks https://github.com/apenwarr/redo[redo]'s
 design is quite clever.
 
-Ninja's benefit comes from using it in conjunction with a smarter
+Shuriken's benefit comes from using it in conjunction with a smarter
 meta-build system.
 
 https://gn.googlesource.com/gn/[GN]:: The meta-build system used to
@@ -163,14 +168,14 @@ https://cmake.org/[CMake]:: A widely used meta-build system that
 can generate Ninja files on Linux as of CMake version 2.8.8.  Newer versions
 of CMake support generating Ninja files on Windows and macOS too.
 
-https://github.com/ninja-build/ninja/wiki/List-of-generators-producing-ninja-build-files[others]:: Ninja ought to fit perfectly into other meta-build software
+https://github.com/ninja-build/ninja/wiki/List-of-generators-producing-ninja-build-files[others]:: Shuriken ought to fit perfectly into other meta-build software
 like https://premake.github.io/[premake].  If you do this work,
 please let us know!
 
-Running Ninja
-~~~~~~~~~~~~~
+Running Shuriken
+~~~~~~~~~~~~~~~~
 
-Run `ninja`.  By default, it looks for a file named `build.ninja` in
+Run `shuriken`.  By default, it looks for a file named `build.ninja` in
 the current directory and builds all out-of-date targets.  You can
 specify which targets (files) to build as command line arguments.
 
@@ -180,31 +185,31 @@ the command line, if one exists. For example, if you specify target as
 `foo.c^` then `foo.o` will get built (assuming you have those targets
 in your build files).
 
-`ninja -h` prints help output.  Many of Ninja's flags intentionally
-match those of Make; e.g `ninja -C build -j 20` changes into the
+`shuriken -h` prints help output.  Many of Shuriken's flags intentionally
+match those of Make; e.g `shuriken -C build -j 20` changes into the
 `build` directory and runs 20 build commands in parallel.  (Note that
-Ninja defaults to running commands in parallel anyway, so typically
+Shuriken defaults to running commands in parallel anyway, so typically
 you don't need to pass `-j`.)
 
 
 GNU Jobserver support
 ~~~~~~~~~~~~~~~~~~~~~
 
-Since version 1.13., Ninja builds can follow the
+Since version 1.13., Shuriken builds can follow the
 https://www.gnu.org/software/make/manual/html_node/Job-Slots.html[GNU Make jobserver]
 protocol.
 
 The protocol is useful to efficiently control parallelism across a set of
-concurrent and cooperating processes. This is useful when Ninja is invoked
-as part of a larger build system controlled by a top-level Ninja or
+concurrent and cooperating processes. This is useful when Shuriken is invoked
+as part of a larger build system controlled by a top-level Shuriken or
 GNU Make instance, or any other jobserver pool implementation.
 
-Ninja becomes a protocol client automatically if it detects the right
+Shuriken becomes a protocol client automatically if it detects the right
 values in the `MAKEFLAGS` environment variable (see exact conditions below).
 
-Since version 1.14, Ninja can also be a protocol server, if needed, using
+Since version 1.14, Shuriken can also be a protocol server, if needed, using
 the `--jobserver-pool` command-line flag, or if `enable_jobserver_pool = 1`
-is set in the Ninja build plan.
+is set in the Shuriken build plan.
 
 In jobserver-enabled builds, there is one top-level "server" process which:
 
@@ -219,7 +224,7 @@ Said child processes can be protocol clients if they:
 - Use it to access the shared pool to acquire and release job tokens
   during the build.
 
-Ninja automatically becomes a protocol client during builds when:
+Shuriken automatically becomes a protocol client during builds when:
 
 - Dry-run (i.e. `-n` or `--dry-run`) is not enabled.
 
@@ -231,23 +236,23 @@ Ninja automatically becomes a protocol client during builds when:
   `--jobserver-auth=fifo:PATH` on POSIX.
 
 IMPORTANT: On POSIX, only the FIFO-based version of the protocol, which is
-implemented by GNU Make 4.4 and higher, is supported. Ninja will detect
+implemented by GNU Make 4.4 and higher, is supported. Shuriken will detect
 when a pipe-based jobserver is being used (i.e. when `MAKEFLAGS` contains
 `--jobserver-auth=<read>,<write>`) and will print a warning, but will
 otherwise ignore it.
 
-Using `--jobserver-pool` or `enable_jobserver_pool = 1` will make Ninja
+Using `--jobserver-pool` or `enable_jobserver_pool = 1` will make Shuriken
 act as a protocol server, unless any of these are true:
 
 - An existing pool was detected, as this keeps all processes cooperating
   properly.
 
-- `-j1` is used on the command-line, as this is asking Ninja to explicitly
+- `-j1` is used on the command-line, as this is asking Shuriken to explicitly
   not perform parallel builds.
 
 - Dry-run is enabled.
 
-The size of the pool setup by Ninja matches its parallel count, determined
+The size of the pool setup by Shuriken matches its parallel count, determined
 by the `-j<COUNT>` option, or auto-detected if that one is not provided.
 
 The load-average limitations (i.e. when using `-l<count>`) are still being
@@ -257,7 +262,7 @@ enforced in both modes.
 Environment variables
 ~~~~~~~~~~~~~~~~~~~~~
 
-Ninja supports two environment variables to control its behavior:
+Shuriken supports two environment variables to control its behavior:
 `NINJA_STATUS`, the progress status printed before the rule being run.
 
 Several placeholders are available:
@@ -283,7 +288,7 @@ to separate from the build rule). Another example of possible progress status
 could be `"[%u/%r/%f] "`.
 
 The `--status FMT` command-line flag also configures the progress status,
-but uses Ninja's regular variable-expansion syntax (`$var` or `${var}`)
+but uses Shuriken's regular variable-expansion syntax (`$var` or `${var}`)
 instead of `%`-escapes, with descriptive variable names. When passed,
 it takes precedence over `NINJA_STATUS`.
 
@@ -312,14 +317,14 @@ it to drop the description entirely; place it wherever you want it shown.
 To produce a literal `$`, use `$$`. The `--status` flag was added in Ninja 1.14.
 
 If `MAKEFLAGS` is defined in the environment, if may alter how
-Ninja dispatches parallel build commands. See the GNU Jobserver support
+Shuriken dispatches parallel build commands. See the GNU Jobserver support
 section for details.
 
 Extra tools
 ~~~~~~~~~~~
 
-The `-t` flag on the Ninja command line runs some tools that we have
-found useful during Ninja's development.  The current tools are:
+The `-t` flag on the Shuriken command line runs some tools that we have
+found useful during Shuriken's development.  The current tools are:
 
 [horizontal]
 `query`:: dump the inputs and outputs of a given target.
@@ -330,7 +335,7 @@ feature requires a Python installation. By default, port 8000 is used
 and a web browser will be opened. This can be changed as follows:
 +
 ----
-ninja -t browse --port=8000 --no-browser mytarget
+shuriken -t browse --port=8000 --no-browser mytarget
 ----
 +
 Use `--help` to see a full list of options.
@@ -339,23 +344,23 @@ Use `--help` to see a full list of options.
 graph layout tool.  Use it like:
 +
 ----
-ninja -t graph mytarget | dot -Tpng -ograph.png
+shuriken -t graph mytarget | dot -Tpng -ograph.png
 ----
 +
-In the Ninja source tree, `ninja graph.png`
-generates an image for Ninja itself.  If no target is given generate a
+In the Shuriken source tree, `shuriken graph.png`
+generates an image for Shuriken itself.  If no target is given generate a
 graph for all root targets.
 
 `targets`:: output a list of targets either by rule or by depth.  If used
-like +ninja -t targets rule _name_+ it prints the list of targets
+like +shuriken -t targets rule _name_+ it prints the list of targets
 using the given rule to be built.  If no rule is given, it prints the source
 files (the leaves of the graph).  If used like
-+ninja -t targets depth _digit_+ it
++shuriken -t targets depth _digit_+ it
 prints the list of targets in a depth-first manner starting by the root
 targets (the ones with no outputs). Indentation is used to mark dependencies.
 If the depth is zero it prints all targets. If no arguments are provided
-+ninja -t targets depth 1+ is assumed. In this mode targets may be listed
-several times. If used like this +ninja -t targets all+ it
++shuriken -t targets depth 1+ is assumed. In this mode targets may be listed
+several times. If used like this +shuriken -t targets all+ it
 prints all the targets available without indentation and it is faster
 than the _depth_ mode.
 
@@ -365,7 +370,7 @@ output files are out of date. Use `-s` to only print the final command, not the 
 
 `inputs`:: given a list of targets, print a list of all inputs used to
 rebuild those targets. For compatibility reasons, inputs are shell-quoted by default.
-Use `--no-shell-escape` to disable quoting. See `ninja -t inputs --help` for all options.
+Use `--no-shell-escape` to disable quoting. See `shuriken -t inputs --help` for all options.
 _Available since Ninja 1.11._
 
 `multi-inputs`:: print one or more sets of inputs required to build targets.
@@ -391,7 +396,7 @@ The terminator can be changed to `\0` by using the `--print0` argument.
 Example usage of the `multi-inputs` tool:
 +
 ----
-ninja -t multi-inputs target1 target2 target3
+shuriken -t multi-inputs target1 target2 target3
 ----
 +
 Example of produced output from the `multi-inputs` tool:
@@ -416,7 +421,7 @@ reference for the +generator+ attribute>>).  Additional arguments are
 targets, which removes the given targets and recursively all files
 built for them.
 +
-If used like +ninja -t clean -r _rules_+ it removes all files built using
+If used like +shuriken -t clean -r _rules_+ it removes all files built using
 the given rules.
 +
 Files created but not referenced in the graph are not removed. This
@@ -465,7 +470,7 @@ The build manifest won't be parsed when running this tool. If you're using a
 `builddir` you must pass it via `--builddir=DIR`. _Available since Ninja 1.14._
 
 `rules`:: output the list of all rules. It can be used to know which rule name
-to pass to +ninja -t targets rule _name_+ or +ninja -t compdb+. Adding the `-d`
+to pass to +shuriken -t targets rule _name_+ or +shuriken -t compdb+. Adding the `-d`
 flag also prints the description of the rules.
 
 `msvc`:: Available on Windows hosts only.
@@ -473,7 +478,7 @@ Helper tool to invoke the `cl.exe` compiler with a pre-defined set of
 environment variables, as in:
 +
 ----
-ninja -t msvc -e ENVFILE -- cl.exe <arguments>
+shuriken -t msvc -e ENVFILE -- cl.exe <arguments>
 ----
 +
 Where `ENVFILE` is a binary file that contains an environment block suitable
@@ -485,7 +490,7 @@ This tool also supports a deprecated way of parsing the compiler's output when
 the `/showIncludes` flag is used, and generating a GCC-compatible depfile from it:
 +
 ----
-ninja -t msvc -o DEPFILE [-p STRING] -- cl.exe /showIncludes <arguments>
+shuriken -t msvc -o DEPFILE [-p STRING] -- cl.exe /showIncludes <arguments>
 ----
 +
 When using this option, `-p STRING` can be used to pass the localized line prefix
@@ -493,7 +498,7 @@ that `cl.exe` uses to output dependency information. For English-speaking region
 this is `"Note: including file: "` without the double quotes, but will be different
 for other regions.
 +
-Note that Ninja supports this natively now, with the use of `deps = msvc` and
+Note that Shuriken supports this natively now, with the use of `deps = msvc` and
 `msvc_deps_prefix` in Ninja files. Native support also avoids launching an extra
 tool process each time the compiler must be called, which can speed up builds
 noticeably on Windows.
@@ -506,7 +511,7 @@ The output has the form:
 Build file encoding: <codepage>
 ----
 +
-Additional lines may be added in future versions of Ninja.
+Additional lines may be added in future versions of Shuriken.
 +
 The `<codepage>` is one of:
 
@@ -524,10 +529,10 @@ system or supporting a new language.
 Conceptual overview
 ~~~~~~~~~~~~~~~~~~~
 
-Ninja evaluates a graph of dependencies between files, and runs
+Shuriken evaluates a graph of dependencies between files, and runs
 whichever commands are necessary to make your build target up to date
 as determined by file modification times.  If you are familiar with
-Make, Ninja is very similar.
+Make, Shuriken is very similar.
 
 A build file (default name: `build.ninja`) provides a list of _rules_
 -- short names for longer commands, like how to run the compiler --
@@ -557,7 +562,7 @@ build foo.o: cc foo.c
 Variables
 ~~~~~~~~~
 Despite the non-goal of being convenient to write by hand, to keep
-build files readable (debuggable), Ninja supports declaring shorter
+build files readable (debuggable), Shuriken supports declaring shorter
 reusable names for strings.  A declaration like the following
 
 ----------------
@@ -599,7 +604,7 @@ Build statements declare a relationship between input and output
 files.  They begin with the `build` keyword, and have the format
 +build _outputs_: _rulename_ _inputs_+.  Such a declaration says that
 all of the output files are derived from the input files.  When the
-output files are missing or when the inputs change, Ninja will run the
+output files are missing or when the inputs change, Shuriken will run the
 rule to regenerate the outputs.
 
 The basic example above describes how to build `foo.o`, using the `cc`
@@ -640,13 +645,13 @@ extension of the first input"), pass that through as an extra
 variable, like how `cflags` is passed above.
 
 If the top-level Ninja file is specified as an output of any build
-statement and it is out of date, Ninja will rebuild and reload it
+statement and it is out of date, Shuriken will rebuild and reload it
 before building the targets requested by the user.
 
 Generating Ninja files from code
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-`misc/ninja_syntax.py` in the Ninja distribution is a tiny Python
+`misc/ninja_syntax.py` in the Shuriken distribution is a tiny Python
 module to facilitate generating Ninja files.  It allows you to make
 Python calls like `ninja.rule(name='foo', command='bar',
 depfile='$out.d')` and it will generate the appropriate syntax.  Feel
@@ -667,7 +672,7 @@ targets.  For example:
 build foo: phony some/file/in/a/faraway/subdir/foo
 ----------------
 
-This makes `ninja foo` build the longer path.  Semantically, the
+This makes `shuriken foo` build the longer path.  Semantically, the
 `phony` rule is equivalent to a plain rule where the `command` does
 nothing, but phony rules are handled specially in that they aren't
 printed when run, logged (see below), nor do they contribute to the
@@ -681,7 +686,7 @@ inputs, e.g. header files.
 `phony` can also be used to create dummy targets for files which
 may not exist at build time.  If a phony build statement is written
 without any dependencies, the target will be considered out of date if
-it does not exist.  Without a phony build statement, Ninja will report
+it does not exist.  Without a phony build statement, Shuriken will report
 an error if the file does not exist and is required by the build.
 
 To create a rule that never rebuilds, use a build rule without any input:
@@ -696,10 +701,10 @@ build dummy_target_to_follow_a_pattern: phony file_that_always_exists.dummy
 Default target statements
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
-By default, if no targets are specified on the command line, Ninja
+By default, if no targets are specified on the command line, Shuriken
 will build every output that is not named as an input elsewhere.
 You can override this behavior using a default target statement.
-A default target statement causes Ninja to build only a given subset
+A default target statement causes Shuriken to build only a given subset
 of output files if none are specified on the command line.
 
 Default target statements begin with the `default` keyword, and have
@@ -713,16 +718,16 @@ default foo bar
 default baz
 ----------------
 
-This causes Ninja to build the `foo`, `bar` and `baz` targets by
+This causes Shuriken to build the `foo`, `bar` and `baz` targets by
 default.
 
 
 [[ref_log]]
-The Ninja log
-~~~~~~~~~~~~~
+The Shuriken log
+~~~~~~~~~~~~~~~~
 
-For each built file, Ninja keeps a log of the command used to build
-it.  Using this log Ninja can know when an existing output was built
+For each built file, Shuriken keeps a log of the command used to build
+it.  Using this log Shuriken can know when an existing output was built
 with a different command line than the build files specify (i.e., the
 command line changed) and knows to rebuild the file.
 
@@ -737,11 +742,11 @@ Version compatibility
 
 _Available since Ninja 1.2._
 
-Ninja version labels follow the standard major.minor.patch format,
+Shuriken version labels follow the standard major.minor.patch format,
 where the major version is increased on backwards-incompatible
 syntax/behavioral changes and the minor version is increased on new
 behaviors.  Your `build.ninja` may declare a variable named
-`ninja_required_version` that asserts the minimum Ninja version
+`ninja_required_version` that asserts the minimum Shuriken version
 required to use the generated file.  For example,
 
 -----
@@ -750,12 +755,12 @@ ninja_required_version = 1.1
 
 declares that the build file relies on some feature that was
 introduced in Ninja 1.1 (perhaps the `pool` syntax), and that
-Ninja 1.1 or greater must be used to build.  Unlike other Ninja
+Ninja 1.1 or greater must be used to build.  Unlike other Shuriken
 variables, this version requirement is checked immediately when
 the variable is encountered in parsing, so it's best to put it
 at the top of the build file.
 
-Ninja always warns if the major versions of Ninja and the
+Shuriken always warns if the major versions of Shuriken and the
 `ninja_required_version` don't match; a major version change hasn't
 come up yet so it's difficult to predict what behavior might be
 required.
@@ -765,13 +770,13 @@ C/C++ header dependencies
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
 To get C/C++ header dependencies (or any other build dependency that
-works in a similar way) correct Ninja has some extra functionality.
+works in a similar way) correct Shuriken has some extra functionality.
 
 The problem with headers is that the full list of files that a given
 source file depends on can only be discovered by the compiler:
 different preprocessor defines and include paths cause different files
 to be used.  Some compilers can emit this information while building,
-and Ninja can use that to get its dependencies perfect.
+and Shuriken can use that to get its dependencies perfect.
 
 Consider: if the file has never been compiled, it must be built anyway,
 generating the header dependencies as a side effect.  If any file is
@@ -779,7 +784,7 @@ later modified (even in a way that changes which headers it depends
 on) the modification will cause a rebuild as well, keeping the
 dependencies up to date.
 
-When loading these special dependencies, Ninja implicitly adds extra
+When loading these special dependencies, Shuriken implicitly adds extra
 build edges such that it is not an error if the listed dependency is
 missing.  This allows you to delete a header file and rebuild without
 the build aborting due to a missing input.
@@ -791,9 +796,9 @@ depfile
 information in the syntax of a Makefile.  (Any command that can write
 dependencies in this form can be used, not just `gcc`.)
 
-To bring this information into Ninja requires cooperation.  On the
-Ninja side, the `depfile` attribute on the `build` must point to a
-path where this data is written.  (Ninja only supports the limited
+To bring this information into Shuriken requires cooperation.  On the
+Shuriken side, the `depfile` attribute on the `build` must point to a
+path where this data is written.  (Shuriken only supports the limited
 subset of the Makefile syntax emitted by compilers.)  Then the command
 must know to write dependencies into the `depfile` path.
 Use it like in the following example:
@@ -817,14 +822,14 @@ where the file system is slow) loading these dependency files on
 startup is slow.
 
 Ninja 1.3 can instead process dependencies just after they're generated
-and save a compact form of the same information in a Ninja-internal
+and save a compact form of the same information in a Shuriken-internal
 database.
 
-Ninja supports this processing in three forms.
+Shuriken supports this processing in three forms.
 
 1. `deps = gcc` specifies that the tool outputs `gcc`-style dependencies
    in the form of Makefiles.  Adding this to the above example will
-   cause Ninja to process the `depfile` immediately after the
+   cause Shuriken to process the `depfile` immediately after the
    compilation finishes, then delete the `.d` file (which is only used
    as a temporary).
 
@@ -832,7 +837,7 @@ Ninja supports this processing in three forms.
    in the form produced by the Visual Studio compiler's
    http://msdn.microsoft.com/en-us/library/hdkef6tk(v=vs.90).aspx[`/showIncludes`
    flag].  Briefly, this means the tool outputs specially-formatted lines
-   to its stdout.  Ninja then filters these lines from the displayed
+   to its stdout.  Shuriken then filters these lines from the displayed
    output.  No `depfile` attribute is necessary, but the localized string
    in front of the header file path should be globally defined. For instance,
    `msvc_deps_prefix = Note: including file:`
@@ -873,7 +878,7 @@ Each pool has a `depth` variable which is specified in the build file.
 The pool is then referred to with the `pool` variable on either a rule
 or a build statement.
 
-No matter what pools you specify, Ninja will never run more concurrent jobs
+No matter what pools you specify, Shuriken will never run more concurrent jobs
 than the default parallelism, or the number of jobs specified on the command
 line (with `-j`).
 
@@ -918,12 +923,12 @@ _Available since Ninja 1.5._
 
 There exists a pre-defined pool named `console` with a depth of 1. It has
 the special property that any task in the pool has direct access to the
-standard input, output and error streams provided to Ninja, which are
+standard input, output and error streams provided to Shuriken, which are
 normally connected to the user's console (hence the name) but could be
 redirected. This can be useful for interactive tasks or long-running tasks
 which produce status updates on the console (such as test suites).
 
-While a task in the `console` pool is running, Ninja's regular output (such
+While a task in the `console` pool is running, Shuriken's regular output (such
 as progress status and output from concurrent tasks) is buffered until
 it completes.
 
@@ -965,7 +970,7 @@ the `:` with +| _output1_ _output2_+ and do not appear in `$out`.
 Lexical syntax
 ~~~~~~~~~~~~~~
 
-Ninja is mostly encoding-agnostic, as long as the bytes Ninja cares
+Shuriken is mostly encoding-agnostic, as long as the bytes Shuriken cares
 about (like slashes in paths) are ASCII.  This means e.g. UTF-8 or
 ISO-8859-1 input files ought to work.
 
@@ -1035,11 +1040,11 @@ Top-level variables
 
 Three variables are significant when declared in the outermost file scope.
 
-`builddir`:: a directory for some Ninja output files.  See <<ref_log,the
+`builddir`:: a directory for some Shuriken output files.  See <<ref_log,the
   discussion of the build log>>.  (You can also store other build output
   in this directory.)
 
-`ninja_required_version`:: the minimum version of Ninja required to process
+`ninja_required_version`:: the minimum version of Shuriken required to process
   the build correctly.  See <<ref_versioning,the discussion of versioning>>.
 
 `enable_jobserver_pool`:: If set to `1` (any other value is ignored), enable
@@ -1108,13 +1113,13 @@ keys.
 `pool`:: _(Available since Ninja 1.1.)_ used to allocate one or more rules or edges a
   finite number of concurrent jobs. See the <<ref_pool,pools>> section for details.
 
-`restat`:: if present, causes Ninja to re-stat the command's outputs
+`restat`:: if present, causes Shuriken to re-stat the command's outputs
   after execution of the command.  Each output whose modification time
   the command did not change will be treated as though it had never
   needed to be built.  This may cause the output's reverse
   dependencies to be removed from the list of pending build actions.
 
-`rspfile`, `rspfile_content`:: if present (both), Ninja will use a
+`rspfile`, `rspfile_content`:: if present (both), Shuriken will use a
   response file for the given command, i.e. write the selected string
   (`rspfile_content`) to the given file (`rspfile`) before calling the
   command and delete the file after successful execution of the
@@ -1139,21 +1144,21 @@ Interpretation of the `command` variable
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 Fundamentally, command lines behave differently on Unix and Windows.
 
-On Unix systems, commands are arrays of arguments.  The Ninja `command`
+On Unix systems, commands are arrays of arguments.  The Shuriken `command`
 variable is passed directly to `sh -c`, which is then responsible for
 interpreting that string into an argv array.  Therefore, the quoting
 rules are those of the shell, and you can use all the normal shell
 operators, like `&&` to chain multiple commands, or `VAR=value cmd` to
 set environment variables.
 
-On Windows, commands are strings, so Ninja passes the `command` string
+On Windows, commands are strings, so Shuriken passes the `command` string
 directly to `CreateProcess`.  (In the common case of simply executing
 a compiler this means there is less overhead.)  Consequently, the
 quoting rules are determined by the called program, which on Windows
 are usually provided by the C library.  If you need shell
 interpretation of the command (such as the use of `&&` to chain
 multiple commands), make the command execute the Windows shell by
-prefixing the command with `cmd /c`. Ninja may error with "invalid parameter"
+prefixing the command with `cmd /c`. Shuriken may error with "invalid parameter"
 which usually indicates that the command line length has been exceeded.
 
 [[ref_outputs]]
@@ -1186,7 +1191,7 @@ There are three types of build dependencies which are subtly different.
 1. _Explicit dependencies_, as listed in a build line.  These are
    available as the `$in` variable in the rule.  Changes in these files
    cause the output to be rebuilt; if these files are missing and
-   Ninja doesn't know how to build them, the build is aborted.
+   Shuriken doesn't know how to build them, the build is aborted.
 +
 This is the standard form of dependency to be used e.g. for the
 source file of a compile command.
@@ -1218,7 +1223,7 @@ header is used in compilation, a generated dependency file will then
 express the implicit dependency.)
 
 File paths are compared as is, which means that an absolute path and a
-relative path, pointing to the same file, are considered different by Ninja.
+relative path, pointing to the same file, are considered different by Shuriken.
 
 [[validations]]
 Validations
@@ -1228,7 +1233,7 @@ _Available since Ninja 1.11._
 
 Validations listed on the build line cause the specified files to be
 added to the top level of the build graph (as if they were specified
-on the Ninja command line) whenever the build line is a transitive
+on the Shuriken command line) whenever the build line is a transitive
 dependency of one of the targets specified on the command line or a
 default target.
 
@@ -1291,7 +1296,7 @@ To include another `.ninja` file in the current scope, much like a C
 `#include` statement, use `include` instead of `subninja`.
 
 Variable declarations indented in a `build` block are scoped to that
-block. Their right-hand sides are expanded when Ninja parses the
+block. Their right-hand sides are expanded when Shuriken parses the
 manifest, using only the enclosing file scope (including scopes
 inherited through `subninja`). They do not see other bindings in the
 same `build` block, bindings from the rule, or special variables such
@@ -1312,7 +1317,7 @@ The command expands to `echo global local result`. The assignment to
 `saved` uses the file-level `mode`, while the rule's command sees the
 build-level `mode`.
 
-When Ninja expands a rule binding for a build edge, it looks up
+When Shuriken expands a rule binding for a build edge, it looks up
 variables in this order:
 
 1. Special built-in variables (`$in`, `$out`, `$in_newline`).
@@ -1350,9 +1355,9 @@ build foo: ...
 
 This specifies that file `foo` is a dyndep file.  Since it is an input,
 the build statement for `out` can never be executed before `foo` is built.
-As soon as `foo` is finished Ninja will read it to load dynamically
+As soon as `foo` is finished Shuriken will read it to load dynamically
 discovered dependency information for `out`.  This may include additional
-implicit inputs and/or outputs.  Ninja will update the build graph
+implicit inputs and/or outputs.  Shuriken will update the build graph
 accordingly and the build will proceed as if the information was known
 originally.
 
@@ -1437,7 +1442,7 @@ build foo.o | foo.mod: dyndep
 build bar.o: dyndep |  foo.mod
 ----
 
-Ninja will load this file to add `foo.mod` as an implicit output of
+Shuriken will load this file to add `foo.mod` as an implicit output of
 `foo.o` and implicit input of `bar.o`.  This ensures that the Fortran
 sources are always compiled in the proper order and recompiled when
 needed.
@@ -1449,7 +1454,7 @@ Consider a tarball `foo.tar` that we want to extract.  The extraction time
 can be recorded with a `foo.tar.stamp` file so that extraction repeats if
 the tarball changes, but we also would like to re-extract if any of the
 outputs is missing.  However, the list of outputs depends on the content
-of the tarball and cannot be spelled out explicitly in the Ninja build file.
+of the tarball and cannot be spelled out explicitly in the Shuriken build file.
 We can achieve this as follows:
 
 ----
@@ -1474,9 +1479,9 @@ build foo.tar.stamp | file1.txt file2.txt : dyndep
   restat = 1
 ----
 
-Ninja will load this file to add `file1.txt` and `file2.txt` as implicit
+Shuriken will load this file to add `file1.txt` and `file2.txt` as implicit
 outputs of `foo.tar.stamp`, and to mark the build statement for `restat`.
 On future builds, if any implicit output is missing the tarball will be
-extracted again.  The `restat` binding tells Ninja to tolerate the fact
+extracted again.  The `restat` binding tells Shuriken to tolerate the fact
 that the implicit outputs may not have modification times newer than
 the tarball itself (avoiding re-extraction on every build).

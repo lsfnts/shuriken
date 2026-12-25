@@ -74,7 +74,7 @@ struct ScopedPipe {
 
 // Run a command that fails and emits to stderr.
 TEST_F(SubprocessTest, BadCommandStderr) {
-  Subprocess* subproc = subprocs_.Add("cmd /c ninja_no_such_command");
+  Subprocess* subproc = subprocs_.Add("cmd /c shuriken_no_such_command");
   ASSERT_NE((Subprocess *) 0, subproc);
 
   while (!subproc->Done()) {
@@ -89,7 +89,7 @@ TEST_F(SubprocessTest, BadCommandStderr) {
 
 // Run a command that does not exist
 TEST_F(SubprocessTest, NoSuchCommand) {
-  Subprocess* subproc = subprocs_.Add("ninja_no_such_command");
+  Subprocess* subproc = subprocs_.Add("shuriken_no_such_command");
   ASSERT_NE((Subprocess *) 0, subproc);
 
   while (!subproc->Done()) {

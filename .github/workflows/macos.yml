@@ -18,7 +18,7 @@ jobs:
     - name: Install dependencies
       run: brew install re2c
 
-    - name: Build ninja
+    - name: Build shuriken
       shell: bash
       env:
         MACOSX_DEPLOYMENT_TARGET: 10.15
@@ -26,21 +26,21 @@ jobs:
         cmake -Bbuild -GXcode '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64' -DCMAKE_COMPILE_WARNING_AS_ERROR=1
         cmake --build build --config Release
 
-    - name: Test ninja (Release)
-      run: ./ninja_test
+    - name: Test shuriken (Release)
+      run: ./shuriken_test
       working-directory: build/Release
 
-    - name: Create ninja archive
+    - name: Create shuriken archive
       shell: bash
       run: |
         mkdir artifact
         7z a artifact/shuriken-mac.zip ./build/Release/shuriken
 
-    # Upload ninja binary archive as an artifact
+    # Upload shuriken binary archive as an artifact
     - name: Upload artifact
       uses: actions/upload-artifact@v7
       with:
-        name: ninja-binary-archives
+        name: shuriken-binary-archives
         path: artifact
 
     - name: Upload release asset

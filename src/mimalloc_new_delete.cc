@@ -13,5 +13,5 @@
 // limitations under the License.
 
 // Makes all of C++'s new and delete use mimalloc. Only built with the CMake
-// option NINJA_USE_MIMALLOC.
+// option SHURIKEN_USE_MIMALLOC.
 #include <mimalloc-new-delete.h>

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Tests manifest parser performance.  Expects to be run in ninja's root
+// Tests manifest parser performance.  Expects to be run in shuriken's root
 // directory.
 
 #include <numeric>

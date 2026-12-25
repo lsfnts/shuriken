@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_DISK_INTERFACE_H_
-#define NINJA_DISK_INTERFACE_H_
+#ifndef SHURIKEN_DISK_INTERFACE_H_
+#define SHURIKEN_DISK_INTERFACE_H_
 
 #include <functional>
 #include <string>
@@ -68,7 +68,7 @@ struct DiskInterface: public FileReader {
 
   /// Create a file, with the specified name and contents
   /// If \a crlf_on_windows is true, \n will be converted to \r\n (only on
-  /// Windows builds of Ninja).
+  /// Windows builds of Shuriken).
   /// Returns true on success, false on failure
   virtual bool WriteFile(const std::string& path, const std::string& contents,
                          bool crlf_on_windows) = 0;
@@ -123,4 +123,4 @@ struct RealDiskInterface : public DiskInterface {
 #endif
 };
 
-#endif  // NINJA_DISK_INTERFACE_H_
+#endif  // SHURIKEN_DISK_INTERFACE_H_

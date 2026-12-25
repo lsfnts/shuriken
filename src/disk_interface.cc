@@ -127,7 +127,7 @@ bool IsWindows7OrLater() {
 }
 
 /// Convert to lower case, the way both keys of the stat cache are stored.
-/// Unlike ::tolower() this doesn't look at the locale, which ninja never sets.
+/// Unlike ::tolower() this doesn't look at the locale, which shuriken never sets.
 void ToLowerAscii(string* s) {
   SimdBytes::Get().to_lower_ascii(&(*s)[0], s->size());
 }
@@ -376,7 +376,7 @@ int RealDiskInterface::RemoveFile(const string& path) {
     }
   } else if (attributes & FILE_ATTRIBUTE_READONLY) {
     // On non-Windows systems, remove() will happily delete read-only files.
-    // On Windows Ninja should behave the same:
+    // On Windows Shuriken should behave the same:
     //   https://github.com/ninja-build/ninja/issues/1886
     // Skip error checking.  If this fails, accept whatever happens below.
     SetFileAttributesA(path.c_str(), attributes & ~FILE_ATTRIBUTE_READONLY);
@@ -385,7 +385,7 @@ int RealDiskInterface::RemoveFile(const string& path) {
     // remove() deletes both files and directories. On Windows we have to
     // select the correct function (DeleteFile will yield Permission Denied when
     // used on a directory)
-    // This fixes the behavior of ninja -t clean in some cases
+    // This fixes the behavior of shuriken -t clean in some cases
     // https://github.com/ninja-build/ninja/issues/828
     if (!RemoveDirectoryA(path.c_str())) {
       DWORD win_err = GetLastError();

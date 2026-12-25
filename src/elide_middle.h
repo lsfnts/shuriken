@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_ELIDE_MIDDLE_H_
-#define NINJA_ELIDE_MIDDLE_H_
+#ifndef SHURIKEN_ELIDE_MIDDLE_H_
+#define SHURIKEN_ELIDE_MIDDLE_H_
 
 #include <cstddef>
 #include <string>
@@ -24,4 +24,4 @@
 /// would wreak the cursor position or terminal state anyway).
 void ElideMiddleInPlace(std::string& str, size_t max_width);
 
-#endif  // NINJA_ELIDE_MIDDLE_H_
+#endif  // SHURIKEN_ELIDE_MIDDLE_H_

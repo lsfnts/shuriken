@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_GRAPH_H_
-#define NINJA_GRAPH_H_
+#ifndef SHURIKEN_GRAPH_H_
+#define SHURIKEN_GRAPH_H_
 
 #include <algorithm>
 #include <optional>
@@ -566,4 +566,4 @@ struct InputsCollector {
   std::set<const Node*> visited_nodes_;
 };
 
-#endif  // NINJA_GRAPH_H_
+#endif  // SHURIKEN_GRAPH_H_

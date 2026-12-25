@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_BUILD_H_
-#define NINJA_BUILD_H_
+#ifndef SHURIKEN_BUILD_H_
+#define SHURIKEN_BUILD_H_
 
 #include <cstdio>
 #include <map>
@@ -257,7 +257,7 @@ struct Builder {
 
   bool StartEdge(Edge* edge, std::string* err);
 
-  /// Update status ninja logs following a command termination.
+  /// Update status shuriken logs following a command termination.
   /// @return false if the build can not proceed further due to a fatal error.
   bool FinishCommand(BuildResult::CommandCompleted& result, std::string* err);
 
@@ -317,4 +317,4 @@ private:
   void operator=(const Builder &other); // DO NOT IMPLEMENT
 };
 
-#endif  // NINJA_BUILD_H_
+#endif  // SHURIKEN_BUILD_H_

@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_LEXER_H_
-#define NINJA_LEXER_H_
+#ifndef SHURIKEN_LEXER_H_
+#define SHURIKEN_LEXER_H_
 
 #include "simd_bytes.h"
 #include "string_piece.h"
@@ -146,4 +146,4 @@ private:
   bool newline_version_checked_ = false;
 };
 
-#endif // NINJA_LEXER_H_
+#endif // SHURIKEN_LEXER_H_

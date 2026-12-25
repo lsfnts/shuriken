@@ -574,7 +574,7 @@ bool DependencyScan::VerifyDAG(Node* node, vector<Node*>* stack, string* err) {
 
   // Make the cycle clear by reporting its start as the node at its end
   // instead of some other output of the starting edge.  For example,
-  // running 'ninja b' on
+  // running 'shuriken b' on
   //   build a b: cat c
   //   build c: cat a
   // should report a -> c -> a instead of b -> c -> a.

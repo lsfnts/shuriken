@@ -1,35 +1,28 @@
 # Shuriken
 
 Shuriken is a fork of [Ninja](https://github.com/ninja-build/ninja) that makes builds with nothing to do faster. It
-reads the same `build.ninja` files, and prints the same messages. The program is called `shuriken`: for tools that look
-for `ninja`, set their option for it (Meson: the `NINJA` environment variable; CMake: `CMAKE_MAKE_PROGRAM`).
+reads the same `build.ninja` files, keeps the same `.ninja_log` and `.ninja_deps`, and uses `NINJA_STATUS`, so you can
+switch between the two in the same build folder. Tools that look for `ninja` have an option for another program (Meson:
+the `NINJA` environment variable; CMake: `CMAKE_MAKE_PROGRAM`).
 
-The rest of this file is Ninja's own.
-
-Ninja is a small build system with a focus on speed.
-https://ninja-build.org/
-
-See [the manual](https://ninja-build.org/manual.html) or
-`doc/manual.asciidoc` included in the distribution for background
-and more details.
+See `doc/manual.asciidoc`, or [Ninja's manual](https://ninja-build.org/manual.html), for background and more details.
 
 Binaries of the original Ninja for Linux, Mac and Windows are available on
   [GitHub](https://github.com/ninja-build/ninja/releases).
 Run `./shuriken -h` for help.
 
 Installation is not necessary because the only required file is the
-resulting ninja binary. However, to enable features like Bash
+resulting shuriken binary. However, to enable features like Bash
 completion and Emacs and Vim editing modes, some files in misc/ must be
 copied to appropriate locations.
 
-If you're interested in making changes to Ninja, read
-[CONTRIBUTING.md](CONTRIBUTING.md) first.
+[CONTRIBUTING.md](CONTRIBUTING.md) and [RELEASING.md](RELEASING.md) are those of the original Ninja.
 
-## Building Ninja itself
+## Building Shuriken itself
 
-You can either build Ninja via the custom generator script written in Python or
+You can either build Shuriken via the custom generator script written in Python or
 via CMake. For more details see
-[the wiki](https://github.com/ninja-build/ninja/wiki).
+[Ninja's wiki](https://github.com/ninja-build/ninja/wiki).
 
 ### Python
 
@@ -38,7 +31,7 @@ via CMake. For more details see
 ```
 
 This will generate the `shuriken` binary and a `build.ninja` file you can now use
-to build Ninja with itself.
+to build Shuriken with itself.
 
 If you have a GoogleTest source directory, you can build the tests
 by passing its path with `--gtest-source-dir=PATH` option, or the
@@ -46,8 +39,8 @@ by passing its path with `--gtest-source-dir=PATH` option, or the
 
 ```sh
 ./configure.py --bootstrap --gtest-source-dir=/path/to/googletest
-./shuriken all  # build ninja_test and other auxiliary binaries
-./ninja_test    # run the unit-test suite.
+./shuriken all  # build shuriken_test and other auxiliary binaries
+./shuriken_test    # run the unit-test suite.
 ```
 
 Use the CMake build below if you want to use a preinstalled binary
@@ -55,7 +48,7 @@ version of the library.
 
 ### CMake
 
-To build the ninja binary without building the unit tests, disable test building
+To build the shuriken binary without building the unit tests, disable test building
 by setting `BUILD_TESTING` to `OFF`:
 
 ```
@@ -70,18 +63,18 @@ To run the unit tests, omit the `-DBUILD_TESTING=OFF` option, and after
 building, run:
 
 ```
-build-cmake/ninja_test
+build-cmake/shuriken_test
 ```
 
 ## Generating documentation
 
-### Ninja Manual
+### Shuriken Manual
 
 You must have `asciidoc` and `xsltproc` in your PATH, then do:
 
 ```
 ./configure.py
-ninja manual doc/manual.html
+shuriken manual doc/manual.html
 ```
 
 Which will generate `doc/manual.html`.
@@ -91,7 +84,7 @@ then do:
 
 ```sh
 ./configure.py    # only if you didn't do it previously.
-ninja doc/manual.pdf
+shuriken doc/manual.pdf
 ```
 
 Which will generate `doc/manual.pdf`.
@@ -99,13 +92,13 @@ Which will generate `doc/manual.pdf`.
 ### Doxygen documentation
 
 If you have `doxygen` installed, you can build documentation extracted from C++
-declarations and comments to help you navigate the code. Note that Ninja is a
+declarations and comments to help you navigate the code. Note that Shuriken is a
 standalone executable, not a library, so there is no public API, all details
 exposed here are internal.
 
 ```sh
 ./configure.py   # if needed
-ninja doxygen
+shuriken doxygen
 ```
 
 Then open `doc/doxygen/html/index.html` in a browser to look at it.

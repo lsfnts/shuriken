@@ -277,7 +277,7 @@ TEST_F(BuildLogTest, Restat) {
 }
 
 TEST_F(BuildLogTest, VeryLongInputLine) {
-  // Ninja's build log buffer is currently 256kB. Lines longer than that are
+  // Shuriken's build log buffer is currently 256kB. Lines longer than that are
   // silently ignored, but don't affect parsing of other lines.
   FILE* f = fopen(kTestFilename, "wb");
   fprintf(f, "# ninja log v7\n");

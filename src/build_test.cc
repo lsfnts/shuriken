@@ -3140,7 +3140,7 @@ build C: cp B
 // edge 'cp' is itself a build output produced by rule 'cat', not a
 // pre-existing source file.
 // Note: The graph in this unittest contains an issue in terms of
-// "ninja -t missingdeps"
+// "shuriken -t missingdeps"
 TEST_F(BuildTestExplain, RestatPseudoStaleDepfileGenerated) {
   ASSERT_NO_FATAL_FAILURE(AssertParse(&state_,
                                       R"ninja(
@@ -3187,7 +3187,7 @@ build C: cp B
   EXPECT_EQ("cat in_X > X", command_runner_.commands_ran_[1]);
   EXPECT_EQ(R"cmd(cp B C )cmd", command_runner_.commands_ran_[2].substr(0, 7));
 
-  // check if 'ninja -d explain' is correct for node 'C'
+  // check if 'shuriken -d explain' is correct for node 'C'
   EXPECT_NODE_EXPLANATION("C", ({ /*"B is dirty",*/ "X is dirty" }))
 }
 
@@ -3256,7 +3256,7 @@ rule cp
 
 build B: true A
 
-# cycle with three nodes, only visible with depfile load ('ninja C').
+# cycle with three nodes, only visible with depfile load ('shuriken C').
 build X: cat in_X
 build in_X_Cycle: cat in_X
 build in_X: cat X
@@ -4680,7 +4680,7 @@ TEST_F(BuildTest, ValidationDependsOnOutput) {
 }
 
 // Note: The graph in this unittest contains an issue
-// in terms of "ninja -t missingdeps"
+// in terms of "shuriken -t missingdeps"
 TEST_F(BuildWithDepsLogTest, ValidationThroughDepfile) {
   const char* manifest =
       "build out: cat in |@ validate\n"

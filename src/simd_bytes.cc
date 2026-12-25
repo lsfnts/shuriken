@@ -19,13 +19,13 @@
 #include <bit>
 
 #if defined(__x86_64__) || (defined(_M_X64) && !defined(_M_ARM64EC))
-#define NINJA_SIMD_X86 1
+#define SHURIKEN_SIMD_X86 1
 #include <immintrin.h>
 #if defined(_MSC_VER)
 #include <intrin.h>
 #endif
 #elif defined(__aarch64__) || defined(_M_ARM64)
-#define NINJA_SIMD_NEON 1
+#define SHURIKEN_SIMD_NEON 1
 #include <arm_neon.h>
 #if defined(_MSC_VER)
 #include <intrin.h>
@@ -34,9 +34,9 @@
 
 // GCC and Clang only allow instructions that the function is compiled for.
 #if defined(__GNUC__) || defined(__clang__)
-#define NINJA_TARGET(isa) __attribute__((target(isa)))
+#define SHURIKEN_TARGET(isa) __attribute__((target(isa)))
 #else
-#define NINJA_TARGET(isa)
+#define SHURIKEN_TARGET(isa)
 #endif
 
 namespace {
@@ -90,11 +90,11 @@ uint32_t MaxStart(const uint32_t* p, size_t n) {
 
 }  // namespace scalar
 
-#if NINJA_SIMD_X86
+#if SHURIKEN_SIMD_X86
 
 namespace sse42 {
 namespace Next = scalar;
-#define TIER_TARGET NINJA_TARGET("sse4.2")
+#define TIER_TARGET SHURIKEN_TARGET("sse4.2")
 #define TIER_WIDTH 16
 typedef __m128i Vec;
 typedef __m128i Mask;
@@ -131,7 +131,7 @@ TIER_TARGET inline uint32_t HorizontalMax(Vec v) {
 
 namespace avx2 {
 namespace Next = sse42;
-#define TIER_TARGET NINJA_TARGET("avx2")
+#define TIER_TARGET SHURIKEN_TARGET("avx2")
 #define TIER_WIDTH 32
 typedef __m256i Vec;
 typedef __m256i Mask;
@@ -169,7 +169,7 @@ TIER_TARGET inline uint32_t HorizontalMax(Vec v) {
 
 namespace avx512 {
 namespace Next = avx2;
-#define TIER_TARGET NINJA_TARGET("avx512f,avx512bw")
+#define TIER_TARGET SHURIKEN_TARGET("avx512f,avx512bw")
 #define TIER_WIDTH 64
 typedef __m512i Vec;
 typedef __mmask64 Mask;
@@ -197,7 +197,7 @@ TIER_TARGET inline uint32_t HorizontalMax(Vec v) {
 #undef TIER_WIDTH
 }  // namespace avx512
 
-#elif NINJA_SIMD_NEON
+#elif SHURIKEN_SIMD_NEON
 
 namespace neon {
 namespace Next = scalar;
@@ -241,26 +241,26 @@ inline uint32_t HorizontalMax(Vec v) {
 
 #endif
 
-#define NINJA_TIER(tier)                                             \
+#define SHURIKEN_TIER(tier)                                             \
   {                                                                  \
     #tier, tier::FindNewline, tier::Equal, tier::IsPlainPathStart,   \
         tier::ToLowerAscii, tier::MaxStart                           \
   }
 
 const SimdBytes kTiers[] = {
-  NINJA_TIER(scalar),
-#if NINJA_SIMD_X86
-  NINJA_TIER(sse42),
-  NINJA_TIER(avx2),
-  NINJA_TIER(avx512),
-#elif NINJA_SIMD_NEON
-  NINJA_TIER(neon),
+  SHURIKEN_TIER(scalar),
+#if SHURIKEN_SIMD_X86
+  SHURIKEN_TIER(sse42),
+  SHURIKEN_TIER(avx2),
+  SHURIKEN_TIER(avx512),
+#elif SHURIKEN_SIMD_NEON
+  SHURIKEN_TIER(neon),
 #endif
 };
 
 /// Return how many of kTiers this CPU and OS support.
 int CountSupportedTiers() {
-#if NINJA_SIMD_X86 && defined(_MSC_VER) && !defined(__clang__)
+#if SHURIKEN_SIMD_X86 && defined(_MSC_VER) && !defined(__clang__)
   int regs[4];
   __cpuid(regs, 0);
   const int max_leaf = regs[0];
@@ -278,7 +278,7 @@ int CountSupportedTiers() {
   if ((saved & 0xe6) != 0xe6 || (regs[1] & kAvx512FAndBw) != kAvx512FAndBw)
     return 3;
   return 4;
-#elif NINJA_SIMD_X86
+#elif SHURIKEN_SIMD_X86
   __builtin_cpu_init();
   if (!__builtin_cpu_supports("sse4.2"))
     return 1;
@@ -287,7 +287,7 @@ int CountSupportedTiers() {
   if (!__builtin_cpu_supports("avx512f") || !__builtin_cpu_supports("avx512bw"))
     return 3;
   return 4;
-#elif NINJA_SIMD_NEON
+#elif SHURIKEN_SIMD_NEON
   return 2;
 #else
   return 1;

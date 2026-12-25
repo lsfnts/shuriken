@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-"""Integration test for 'ninja -t restat' with builddir."""
+"""Integration test for 'shuriken -t restat' with builddir."""
 
 import os
 import subprocess
@@ -8,15 +8,15 @@ import tempfile
 import time
 import unittest
 
-NINJA_PATH = os.path.abspath("./ninja")
+SHURIKEN_PATH = os.path.abspath("./shuriken")
 
 
 class RestatBuildDirTest(unittest.TestCase):
-    """Test that 'ninja -t restat' respects builddir."""
+    """Test that 'shuriken -t restat' respects builddir."""
 
     def setUp(self):
         """Create a temporary directory for the test."""
-        self.test_dir = tempfile.mkdtemp(prefix="ninja_restat_test_")
+        self.test_dir = tempfile.mkdtemp(prefix="shuriken_restat_test_")
         self.original_dir = os.getcwd()
         os.chdir(self.test_dir)
 
@@ -28,7 +28,7 @@ class RestatBuildDirTest(unittest.TestCase):
         shutil.rmtree(self.test_dir, ignore_errors=True)
 
     def test_restat_with_builddir(self):
-        """Test that ninja -t restat updates mtime in builddir/.ninja_log."""
+        """Test that shuriken -t restat updates mtime in builddir/.ninja_log."""
 
         # Create a simple build.ninja file with builddir
         build_ninja = """
@@ -43,8 +43,8 @@ build output.txt: touch
         with open("build.ninja", "w") as f:
             f.write(build_ninja)
 
-        # Run ninja to build the output
-        result = subprocess.run([NINJA_PATH], capture_output=True, text=True)
+        # Run shuriken to build the output
+        result = subprocess.run([SHURIKEN_PATH], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, f"Initial build failed: {result.stderr}")
         self.assertTrue(os.path.exists("output.txt"), "output.txt was not created")
         self.assertTrue(
@@ -88,14 +88,14 @@ build output.txt: touch
             f"File mtime should have increased: {new_file_mtime} vs {original_mtime}",
         )
 
-        # Run ninja -t restat
+        # Run shuriken -t restat
         result = subprocess.run(
-            [NINJA_PATH, "-t", "restat", "--builddir=build"],
+            [SHURIKEN_PATH, "-t", "restat", "--builddir=build"],
             capture_output=True,
             text=True,
         )
         self.assertEqual(
-            result.returncode, 0, f"ninja -t restat failed: {result.stderr}"
+            result.returncode, 0, f"shuriken -t restat failed: {result.stderr}"
         )
 
         # Read the updated .ninja_log

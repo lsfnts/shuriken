@@ -112,7 +112,7 @@ struct Jobserver {
     ///    pass a pair of file descriptors to client processes. This also
     ///    matches `--jobserver-fds=R,W` which is an old undocumented
     ///    variant of the same scheme. This mode is not supported by
-    ///    Ninja, but recognized by the parser.
+    ///    Shuriken, but recognized by the parser.
     ///
     /// kModePosixFifo means that `--jobserver-auth=fifo:PATH` is used to
     ///    pass the path of a Posix FIFO to client processes. This is not
@@ -184,7 +184,7 @@ struct Jobserver {
   ///    back to the pool.
   ///
   ///  - It is important that all acquired slots are released to the pool,
-  ///    even if Ninja terminates early (e.g. due to a build command failing).
+  ///    even if Shuriken terminates early (e.g. due to a build command failing).
   ///
   class Client {
    public:
@@ -202,7 +202,7 @@ struct Jobserver {
 
     /// Release a slot to the pool. Does nothing if slot is invalid,
     /// or if writing to the pool fails (and if this is not the implicit slot).
-    /// If the pool is destroyed before Ninja, then only the implicit slot
+    /// If the pool is destroyed before Shuriken, then only the implicit slot
     /// can be acquired in the next calls (if it was released). This simply
     /// enforces serialization of all commands, instead of blocking.
     virtual void Release(Slot slot) {}

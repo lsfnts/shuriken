@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_WIN32PORT_H_
-#define NINJA_WIN32PORT_H_
+#ifndef SHURIKEN_WIN32PORT_H_
+#define SHURIKEN_WIN32PORT_H_
 
 #if defined(__MINGW32__) || defined(__MINGW64__)
 #ifndef __STDC_FORMAT_MACROS
@@ -35,5 +35,5 @@ typedef unsigned long long uint64_t;
 #define PRIx64 "I64x"
 #endif
 
-#endif // NINJA_WIN32PORT_H_
+#endif // SHURIKEN_WIN32PORT_H_
 

@@ -68,7 +68,7 @@ using namespace std;
 
 void Fatal(const char* msg, ...) {
   va_list ap;
-  fprintf(stderr, "ninja: fatal: ");
+  fprintf(stderr, "shuriken: fatal: ");
   va_start(ap, msg);
   vfprintf(stderr, msg, ap);
   va_end(ap);
@@ -85,7 +85,7 @@ void Fatal(const char* msg, ...) {
 }
 
 void Warning(const char* msg, va_list ap) {
-  fprintf(stderr, "ninja: warning: ");
+  fprintf(stderr, "shuriken: warning: ");
   vfprintf(stderr, msg, ap);
   fprintf(stderr, "\n");
 }
@@ -98,7 +98,7 @@ void Warning(const char* msg, ...) {
 }
 
 void Error(const char* msg, va_list ap) {
-  fprintf(stderr, "ninja: error: ");
+  fprintf(stderr, "shuriken: error: ");
   vfprintf(stderr, msg, ap);
   fprintf(stderr, "\n");
 }
@@ -111,7 +111,7 @@ void Error(const char* msg, ...) {
 }
 
 void Info(const char* msg, va_list ap) {
-  fprintf(stdout, "ninja: ");
+  fprintf(stdout, "shuriken: ");
   vfprintf(stdout, msg, ap);
   fprintf(stdout, "\n");
 }
@@ -310,7 +310,7 @@ void CanonicalizePath(char* path, size_t* len, uint64_t* slash_bits) {
       case '\\':
         bits |= bits_mask;
         *c = '/';
-        NINJA_FALLTHROUGH;
+        SHURIKEN_FALLTHROUGH;
       case '/':
         bits_mask <<= 1;
     }
@@ -436,7 +436,7 @@ void GetWin32EscapedString(const string& input, string* result) {
 
 int ReadFile(const string& path, string* contents, string* err) {
 #ifdef _WIN32
-  // This makes a ninja run on a set of 1500 manifest files about 4% faster
+  // This makes a shuriken run on a set of 1500 manifest files about 4% faster
   // than using the generic fopen code below.
   err->clear();
   HANDLE f = ::CreateFileA(path.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL,
@@ -1046,7 +1046,7 @@ double GetLoadAverage() {
   double loadavg[3] = { 0.0f, 0.0f, 0.0f };
   if (getloadavg(loadavg, 3) < 0) {
     // Maybe we should return an error here or the availability of
-    // getloadavg(3) should be checked when ninja is configured.
+    // getloadavg(3) should be checked when shuriken is configured.
     return -0.0f;
   }
   return loadavg[0];
@@ -1109,7 +1109,7 @@ bool ReplaceContent(const string& file_dst, const string& new_content,
 
 #ifndef _WIN32
   // apply uid and gid again so we always stay as the uid and gid of the first
-  // ninja invocation that created the file at file_dst
+  // shuriken invocation that created the file at file_dst
   if (found_uid_gid) {
     if (chown(file_dst.c_str(), old_file.st_uid, old_file.st_gid)) {
       Warning("Reapplying previous uid and gid failed with: %s uid: %d gid: %d",

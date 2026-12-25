@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_DEPS_LOG_H_
-#define NINJA_DEPS_LOG_H_
+#ifndef SHURIKEN_DEPS_LOG_H_
+#define SHURIKEN_DEPS_LOG_H_
 
 #include <memory>
 #include <string>
@@ -56,7 +56,7 @@ struct State;
 ///    path records contain the string name of the path, followed by up to 3
 ///      padding bytes to align on 4 byte boundaries, followed by the
 ///      one's complement of the expected index of the record (to detect
-///      concurrent writes of multiple ninja processes to the log).
+///      concurrent writes of multiple shuriken processes to the log).
 ///    dependency records are an array of 4-byte integers
 ///      [output path id,
 ///       output path mtime (lower 4 bytes), output path mtime (upper 4 bytes),
@@ -130,4 +130,4 @@ struct DepsLog {
   friend struct DepsLogTest;
 };
 
-#endif  // NINJA_DEPS_LOG_H_
+#endif  // SHURIKEN_DEPS_LOG_H_

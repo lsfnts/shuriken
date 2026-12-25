@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_SUBPROCESS_H_
-#define NINJA_SUBPROCESS_H_
+#ifndef SHURIKEN_SUBPROCESS_H_
+#define SHURIKEN_SUBPROCESS_H_
 
 #include <string>
 #include <vector>
@@ -135,7 +135,7 @@ struct SubprocessSet {
   /// Store the signal number that causes the interruption.
   /// 0 if not interruption.
   static volatile sig_atomic_t interrupted_;
-  /// Whether ninja should quit. Set on SIGINT, SIGTERM or SIGHUP reception.
+  /// Whether shuriken should quit. Set on SIGINT, SIGTERM or SIGHUP reception.
   static bool IsInterrupted() { return interrupted_ != 0; }
   static void HandlePendingInterruption();
 
@@ -156,4 +156,4 @@ struct SubprocessSet {
 #endif
 };
 
-#endif  // NINJA_SUBPROCESS_H_
+#endif  // SHURIKEN_SUBPROCESS_H_
