@@ -218,6 +218,30 @@ if(NINJA_BUILD_BINARY)
     target_sources(ninja PRIVATE windows/ninja.manifest)
   endif()
 
+  # --- optional faster memory allocator
+  option(NINJA_USE_MIMALLOC "Download mimalloc and allocate memory with it" OFF)
+  if(NINJA_USE_MIMALLOC)
+    enable_language(C)
+    include(FetchContent)
+    # Only new and delete are replaced, by mimalloc_new_delete.cc.
+    set(MI_OVERRIDE OFF CACHE BOOL "" FORCE)
+    set(MI_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+    set(MI_BUILD_OBJECT OFF CACHE BOOL "" FORCE)
+    set(MI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    # As C, it has its own std::get_new_handler(), which a static libc++ has too.
+    set(MI_USE_CXX ON CACHE STRING "" FORCE)
+    # The system frees everything at once when ninja exits.
+    set(MI_SKIP_COLLECT_ON_EXIT ON CACHE BOOL "" FORCE)
+    FetchContent_Declare(mimalloc
+      GIT_REPOSITORY https://github.com/microsoft/mimalloc.git
+      GIT_TAG v3.7.3
+      GIT_SHALLOW TRUE
+    )
+    FetchContent_MakeAvailable(mimalloc)
+    target_sources(ninja PRIVATE src/mimalloc_new_delete.cc)
+    target_link_libraries(ninja PRIVATE mimalloc-static)
+  endif()
+
   option(NINJA_CLANG_TIDY "Run clang-tidy on source files" OFF)
   if(NINJA_CLANG_TIDY)
     set_target_properties(libninja-re2c libninja ninja PROPERTIES CXX_CLANG_TIDY "clang-tidy;--use-color")
