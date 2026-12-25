@@ -66,6 +66,13 @@
 
 using namespace std;
 
+bool IsNinjaStateFile(StringPiece path) {
+  const string_view view(path.str_, path.len_);
+  const size_t slash = view.find_last_of("/\\");
+  return view.substr(slash == string_view::npos ? 0 : slash + 1)
+      .starts_with(".ninja_");
+}
+
 void Fatal(const char* msg, ...) {
   va_list ap;
   fprintf(stderr, "shuriken: fatal: ");

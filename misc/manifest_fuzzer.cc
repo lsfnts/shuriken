@@ -22,7 +22,7 @@
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
 	char build_file[256];
-	sprintf(build_file, "/tmp/build.ninja");
+	sprintf(build_file, "/tmp/build.shuriken");
 	FILE *fp = fopen(build_file, "wb");
 	if (!fp)
 		return 0;
@@ -34,8 +34,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	State state;
 	ManifestParser parser(&state, &disk_interface);
 
-	parser.Load("/tmp/build.ninja", &err);
+	parser.Load("/tmp/build.shuriken", &err);
 
-	std::__fs::filesystem::remove_all("/tmp/build.ninja");
+	std::__fs::filesystem::remove_all("/tmp/build.shuriken");
 	return 0;
 }

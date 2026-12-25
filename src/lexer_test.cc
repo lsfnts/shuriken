@@ -102,7 +102,7 @@ TEST(Lexer, EscapedNewlines) {
   EvalString eval;
   string err;
   EXPECT_FALSE(lexer.ReadVarValue(&eval, &err));
-  EXPECT_EQ("input:1: using $^ escape requires specifying 'ninja_required_version' with version greater or equal 1.14\n", err);
+  EXPECT_EQ("input:1: using $^ escape requires specifying 'shuriken_required_version' with version greater or equal 1.14\n", err);
 
   lexer.manifest_version_major = 1;
   lexer.manifest_version_minor = 14;

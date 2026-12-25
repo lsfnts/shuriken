@@ -27,14 +27,14 @@ for:
       pacman -S --quiet --noconfirm --needed re2c 2>&1\n
       ./configure.py --bootstrap --platform mingw 2>&1\n
       ./shuriken all\n
-      ./misc/ninja_syntax_test.py 2>&1\n\"@"
+      ./misc/shuriken_syntax_test.py 2>&1\n\"@"
   - matrix:
       only:
         - image: Ubuntu2204
     build_script:
       - ./configure.py --bootstrap
       - ./shuriken all
-      - misc/ninja_syntax_test.py
+      - misc/shuriken_syntax_test.py
       - misc/output_test.py
 
 test: off

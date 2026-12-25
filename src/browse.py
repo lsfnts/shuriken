@@ -222,8 +222,8 @@ parser.add_argument('--no-browser', action='store_true',
 
 parser.add_argument('--shuriken-command', default='shuriken',
     help='Path to shuriken binary (default %(default)s)')
-parser.add_argument('-f', default='build.ninja',
-    help='Path to build.ninja file (default %(default)s)')
+parser.add_argument('-f', default='build.shuriken',
+    help='Path to build.shuriken file (default %(default)s)')
 parser.add_argument('initial_target', default='all', nargs='?',
     help='Initial target to show (default %(default)s)')
 

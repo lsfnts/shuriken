@@ -14,9 +14,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Python module for generating .ninja files.
+"""Python module for generating .shuriken files.
 
-Note that this is emphatically not a required piece of Ninja; it's
+Note that this is emphatically not a required piece of Shuriken; it's
 just a helpful utility for build-file-generation systems that already
 use Python.
 """
@@ -28,7 +28,7 @@ from typing import Dict, List, Match, Optional, Tuple, Union
 
 def escape_path(word: str) -> str:
     # Escape '$' first so foo$bar is not parsed as a $bar variable.
-    # A leading $ident is ninja generator syntax ($root, $builddir), not a
+    # A leading $ident is shuriken generator syntax ($root, $builddir), not a
     # filename that starts with '$'.
     if (len(word) > 1 and word[0] == '$' and
             (word[1].isalpha() or word[1] == '_' or word[1] == '{')):
@@ -152,8 +152,8 @@ class Writer(object):
     def include(self, path: str) -> None:
         self._line('include %s' % path)
 
-    def subninja(self, path: str) -> None:
-        self._line('subninja %s' % path)
+    def subshuriken(self, path: str) -> None:
+        self._line('subshuriken %s' % path)
 
     def default(self, paths: Union[str, List[str]]) -> None:
         self._line('default %s' % ' '.join(escape_path(x) for x in as_list(paths)))
@@ -216,17 +216,17 @@ def as_list(input: Optional[Union[str, List[str]]]) -> List[str]:
 
 
 def escape(string: str) -> str:
-    """Escape a string such that it can be embedded into a Ninja file without
+    """Escape a string such that it can be embedded into a Shuriken file without
     further interpretation."""
-    assert '\n' not in string, 'Ninja syntax does not allow newlines'
+    assert '\n' not in string, 'Shuriken syntax does not allow newlines'
     # We only have one special metacharacter: '$'.
     return string.replace('$', '$$')
 
 
 def expand(string: str, vars: Dict[str, str], local_vars: Dict[str, str] = {}) -> str:
-    """Expand a string containing $vars as Ninja would.
+    """Expand a string containing $vars as Shuriken would.
 
-    Note: doesn't handle the full Ninja variable syntax, but it's enough
+    Note: doesn't handle the full Shuriken variable syntax, but it's enough
     to make configure.py's use of it work.
     """
     def exp(m: Match[str]) -> str:

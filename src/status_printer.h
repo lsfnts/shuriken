@@ -54,7 +54,7 @@ struct StatusPrinter : Status {
                                    int64_t time_millis) const;
 
   /// Look up the value of a named status variable (used by `--status`,
-  /// which evaluates a Ninja-style format string). Calls Fatal on an
+  /// which evaluates a Shuriken-style format string). Calls Fatal on an
   /// unknown name.
   std::string FormatStatusVariable(StringPiece name) const;
 
@@ -100,7 +100,7 @@ struct StatusPrinter : Status {
   /// An optional Explanations pointer, used to implement `-d explain`.
   Explanations* explanations_ = nullptr;
 
-  /// The custom progress status format to use (NINJA_STATUS or default).
+  /// The custom progress status format to use (SHURIKEN_STATUS or default).
   /// Null when `--status` is in effect; in that case `status_eval_` is used.
   const char* progress_status_format_;
 

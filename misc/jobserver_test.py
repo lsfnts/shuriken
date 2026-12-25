@@ -35,21 +35,21 @@ _DEBUG = False
 _DEBUG = True
 
 default_env = dict(os.environ)
-default_env.pop("NINJA_STATUS", None)
+default_env.pop("SHURIKEN_STATUS", None)
 default_env.pop("MAKEFLAGS", None)
 default_env["TERM"] = "dumb"
 SHURIKEN_PATH = os.path.abspath("./shuriken")
 
 
 class BuildDir:
-    def __init__(self, build_ninja: str):
-        self.build_ninja = dedent(build_ninja)
+    def __init__(self, build_shuriken: str):
+        self.build_shuriken = dedent(build_shuriken)
         self.d: T.Optional[tempfile.TemporaryDirectory] = None
 
     def __enter__(self):
         self.d = tempfile.TemporaryDirectory()
-        with open(os.path.join(self.d.name, "build.ninja"), "w") as f:
-            f.write(self.build_ninja)
+        with open(os.path.join(self.d.name, "build.shuriken"), "w") as f:
+            f.write(self.build_shuriken)
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):

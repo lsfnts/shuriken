@@ -26,6 +26,8 @@
 #include <string>
 #include <vector>
 
+struct StringPiece;
+
 #if !defined(__has_cpp_attribute)
 #  define __has_cpp_attribute(x)  0
 #endif
@@ -35,6 +37,10 @@
 #else
 #  define NORETURN  // nothing for old compilers
 #endif
+
+/// Whether \a path is `.ninja_log` or another file where Ninja keeps its state.
+/// These are only used with a `.ninja` build file, and stay readable by Ninja.
+bool IsNinjaStateFile(StringPiece path);
 
 /// Log a fatal message and exit.
 NORETURN void Fatal(const char* msg, ...);

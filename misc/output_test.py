@@ -18,7 +18,7 @@ from textwrap import dedent
 import typing as T
 
 default_env = dict(os.environ)
-default_env.pop('NINJA_STATUS', None)
+default_env.pop('SHURIKEN_STATUS', None)
 default_env.pop('CLICOLOR_FORCE', None)
 default_env['TERM'] = ''
 SHURIKEN_PATH = os.path.abspath('./shuriken')
@@ -59,14 +59,14 @@ def remove_non_visible_lines(raw_output: bytes) -> str:
   return ''.join(final_lines).replace('\r', '')
 
 class BuildDir:
-    def __init__(self, build_ninja: str):
-        self.build_ninja = dedent(build_ninja)
+    def __init__(self, build_shuriken: str):
+        self.build_shuriken = dedent(build_shuriken)
         self.d = None
 
     def __enter__(self):
         self.d = tempfile.TemporaryDirectory()
-        with open(os.path.join(self.d.name, 'build.ninja'), 'w') as f:
-            f.write(self.build_ninja)
+        with open(os.path.join(self.d.name, 'build.shuriken'), 'w') as f:
+            f.write(self.build_shuriken)
             f.flush()
         return self
 
@@ -132,7 +132,7 @@ class BuildDir:
         return remove_non_visible_lines(output)
 
 def run(
-    build_ninja: str,
+    build_shuriken: str,
     flags: T.Optional[str] = None,
     pipe: bool = False,
     raw_output: bool = False,
@@ -141,7 +141,7 @@ def run(
 ) -> str:
     """Run Shuriken with a given build plan in a temporary directory.
     """
-    with BuildDir(build_ninja) as b:
+    with BuildDir(build_shuriken) as b:
         return b.run(flags, pipe, raw_output, env, print_err_output)
 
 @unittest.skipIf(platform.system() == 'Windows', 'These test methods do not work on Windows')
@@ -261,17 +261,17 @@ build zoo: touch bar
             ])
 
     def test_pr_1685(self) -> None:
-        # Running those tools without .ninja_deps and .ninja_log shouldn't fail.
+        # Running those tools without .shuriken_deps and .shuriken_log shouldn't fail.
         self.assertEqual(run('', flags='-t recompact'), '')
         self.assertEqual(run('', flags='-t restat'), '')
 
     def test_issue_2048(self) -> None:
         with tempfile.TemporaryDirectory() as d:
-            with open(os.path.join(d, 'build.ninja'), 'w'):
+            with open(os.path.join(d, 'build.shuriken'), 'w'):
                 pass
 
-            with open(os.path.join(d, '.ninja_log'), 'w') as f:
-                f.write('# ninja log v4\n')
+            with open(os.path.join(d, '.shuriken_log'), 'w') as f:
+                f.write('# shuriken log v4\n')
 
             try:
                 output = subprocess.check_output([SHURIKEN_PATH, '-t', 'recompact'],
@@ -628,7 +628,7 @@ out3<TAB>in3
     def test_explain_dyndep(self):
         plan = dedent('''\
             rule scan
-              command = printf 'ninja_dyndep_version = 1\\nbuild out | out.imp: dyndep\\n' > $out
+              command = printf 'shuriken_dyndep_version = 1\\nbuild out | out.imp: dyndep\\n' > $out
             rule touch
               command = touch $out $out.imp
             build dd: scan
@@ -638,7 +638,7 @@ out3<TAB>in3
             ''')
         output1 = dedent('''\
             shuriken explain: output dd doesn't exist
-            [1/2] printf 'ninja_dyndep_version = 1\\nbuild out | out.imp: dyndep\\n' > dd
+            [1/2] printf 'shuriken_dyndep_version = 1\\nbuild out | out.imp: dyndep\\n' > dd
             shuriken explain: loading dyndep file 'dd'
             shuriken explain: output out doesn't exist
             [2/2] touch out out.imp
@@ -663,7 +663,7 @@ build console2: echo
 build all: phony console1 console2
 default all
 '''
-        self.assertEqual(run(plan, flags='-j2', env={'NINJA_STATUS':''}), '''echo echo
+        self.assertEqual(run(plan, flags='-j2', env={'SHURIKEN_STATUS':''}), '''echo echo
 echo
 echo echo
 echo
@@ -674,7 +674,7 @@ echo
     def test_issue_2621(self):
         """Should result in "multiple rules generate" error"""
         plan = r"""rule dd
-  command = printf 'ninja_dyndep_version = 1\nbuild stamp-$n | out: dyndep\n' > $out
+  command = printf 'shuriken_dyndep_version = 1\nbuild stamp-$n | out: dyndep\n' > $out
 rule touch
   command = touch stamp-$n out
   dyndep = dd-$n
@@ -697,8 +697,8 @@ build stamp-2: touch || dd-2
         self.assertEqual(
             {re.sub(r"^\[\d+/4\] ", "", line) for line in actual_lines[:2]},
             {
-                r"printf 'ninja_dyndep_version = 1\nbuild stamp-1 | out: dyndep\n' > dd-1",
-                r"printf 'ninja_dyndep_version = 1\nbuild stamp-2 | out: dyndep\n' > dd-2",
+                r"printf 'shuriken_dyndep_version = 1\nbuild stamp-1 | out: dyndep\n' > dd-1",
+                r"printf 'shuriken_dyndep_version = 1\nbuild stamp-2 | out: dyndep\n' > dd-2",
             },
         )
         self.assertEqual(

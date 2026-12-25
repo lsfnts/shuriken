@@ -36,8 +36,21 @@ using namespace std;
 
 // The version is stored as 4 bytes after the signature and also serves as a
 // byte order mark. Signature and version combined are 16 bytes long.
-static const char kFileSignature[] = "# ninjadeps\n";
-static const size_t kFileSignatureSize = sizeof(kFileSignature) - 1u;
+static const char kFileSignature[] = "# shurikendeps\n";
+static const char kNinjaFileSignature[] = "# ninjadeps\n";
+
+/// Reads one of the signatures from the start of \a f.
+static bool ReadSignature(FILE* f) {
+  for (StringPiece signature :
+       { StringPiece(kFileSignature), StringPiece(kNinjaFileSignature) }) {
+    char buf[sizeof(kFileSignature)];
+    rewind(f);
+    if (fread(buf, signature.len_, 1, f) == 1 &&
+        !memcmp(buf, signature.str_, signature.len_))
+      return true;
+  }
+  return false;
+}
 
 static const int32_t kCurrentVersion = 4;
 
@@ -153,7 +166,7 @@ void DepsLog::Close() {
 }
 
 LoadStatus DepsLog::Load(const string& path, State* state, string* err) {
-  METRIC_RECORD(".ninja_deps load");
+  METRIC_RECORD(".shuriken_deps load");
   char buf[kMaxRecordSize + 1];
   FILE* f = fopen(path.c_str(), "rb");
   if (!f) {
@@ -164,8 +177,7 @@ LoadStatus DepsLog::Load(const string& path, State* state, string* err) {
   }
   setvbuf(f, NULL, _IOFBF, 1 << 20);
 
-  bool valid_header = fread(buf, kFileSignatureSize, 1, f) == 1 &&
-                      !memcmp(buf, kFileSignature, kFileSignatureSize);
+  bool valid_header = ReadSignature(f);
 
   int32_t version = 0;
   bool valid_version =
@@ -357,7 +369,7 @@ Node* DepsLog::GetFirstReverseDepsNode(Node* node) {
 }
 
 bool DepsLog::Recompact(const string& path, string* err) {
-  METRIC_RECORD(".ninja_deps recompact");
+  METRIC_RECORD(".shuriken_deps recompact");
 
   Close();
   string temp_path = path + ".recompact";
@@ -477,7 +489,8 @@ bool DepsLog::OpenForWriteIfNeeded() {
   fseek(file_, 0, SEEK_END);
 
   if (ftell(file_) == 0) {
-    if (fwrite(kFileSignature, sizeof(kFileSignature) - 1, 1, file_) < 1) {
+    if (fputs(IsNinjaStateFile(file_path_) ? kNinjaFileSignature
+                                           : kFileSignature, file_) < 0) {
       return false;
     }
     if (fwrite(&kCurrentVersion, 4, 1, file_) < 1) {

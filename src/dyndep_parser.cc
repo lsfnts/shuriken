@@ -34,7 +34,7 @@ bool DyndepParser::Parse(const string& filename, const string& input,
                          string* err) {
   lexer_.Start(filename, input);
 
-  // Require a supported ninja_dyndep_version value immediately so
+  // Require a supported shuriken_dyndep_version value immediately so
   // we can exit before encountering any syntactic surprises.
   bool haveDyndepVersion = false;
 
@@ -43,7 +43,7 @@ bool DyndepParser::Parse(const string& filename, const string& input,
     switch (token) {
     case Lexer::BUILD: {
       if (!haveDyndepVersion)
-        return lexer_.Error("expected 'ninja_dyndep_version = ...'", err);
+        return lexer_.Error("expected 'shuriken_dyndep_version = ...'", err);
       if (!ParseEdge(err))
         return false;
       break;
@@ -62,7 +62,7 @@ bool DyndepParser::Parse(const string& filename, const string& input,
       return lexer_.Error(lexer_.DescribeLastError(), err);
     case Lexer::TEOF:
       if (!haveDyndepVersion)
-        return lexer_.Error("expected 'ninja_dyndep_version = ...'", err);
+        return lexer_.Error("expected 'shuriken_dyndep_version = ...'", err);
       return true;
     case Lexer::NEWLINE:
       break;
@@ -79,15 +79,15 @@ bool DyndepParser::ParseDyndepVersion(string* err) {
   EvalString let_value;
   if (!ParseLet(&name, &let_value, err))
     return false;
-  if (name != "ninja_dyndep_version") {
-    return lexer_.Error("expected 'ninja_dyndep_version = ...'", err);
+  if (name != "shuriken_dyndep_version" && name != "ninja_dyndep_version") {
+    return lexer_.Error("expected 'shuriken_dyndep_version = ...'", err);
   }
   string version = let_value.Evaluate(&env_);
   int major, minor;
   ParseVersion(version, &major, &minor);
   if (major != 1 || minor != 0) {
     return lexer_.Error(
-      string("unsupported 'ninja_dyndep_version = ") + version + "'", err);
+      string("unsupported 'shuriken_dyndep_version = ") + version + "'", err);
   }
   return true;
 }

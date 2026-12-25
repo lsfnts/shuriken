@@ -50,9 +50,16 @@
 
 namespace {
 
-const char kFileSignature[] = "# ninja log v%d\n";
+const char kFileSignature[] = "# shuriken log v%d\n";
+const char kNinjaFileSignature[] = "# ninja log v%d\n";
 const int kOldestSupportedVersion = 7;
 const int kCurrentVersion = 7;
+
+bool WriteSignature(FILE* file, StringPiece path) {
+  return fprintf(file, IsNinjaStateFile(path) ? kNinjaFileSignature
+                                              : kFileSignature,
+                 kCurrentVersion) >= 0;
+}
 
 }  // namespace
 
@@ -147,7 +154,7 @@ bool BuildLog::OpenForWriteIfNeeded() {
   fseek(log_file_, 0, SEEK_END);
 
   if (ftell(log_file_) == 0) {
-    if (fprintf(log_file_, kFileSignature, kCurrentVersion) < 0) {
+    if (!WriteSignature(log_file_, log_file_path_)) {
       return false;
     }
   }
@@ -206,7 +213,7 @@ struct LineReader {
 };
 
 LoadStatus BuildLog::Load(const std::string& path, std::string* err) {
-  METRIC_RECORD(".ninja_log load");
+  METRIC_RECORD(".shuriken_log load");
   FILE* file = fopen(path.c_str(), "r");
   if (!file) {
     if (errno == ENOENT)
@@ -224,7 +231,8 @@ LoadStatus BuildLog::Load(const std::string& path, std::string* err) {
   char* line_end = 0;
   while (reader.ReadLine(&line_start, &line_end)) {
     if (!log_version) {
-      sscanf(line_start, kFileSignature, &log_version);
+      if (sscanf(line_start, kFileSignature, &log_version) != 1)
+        sscanf(line_start, kNinjaFileSignature, &log_version);
 
       bool invalid_log_version = false;
       if (log_version < kOldestSupportedVersion) {
@@ -339,7 +347,7 @@ bool BuildLog::WriteEntry(FILE* f, const LogEntry& entry) {
 
 bool BuildLog::Recompact(const std::string& path, const BuildLogUser& user,
                          std::string* err) {
-  METRIC_RECORD(".ninja_log recompact");
+  METRIC_RECORD(".shuriken_log recompact");
 
   Close();
   std::string temp_path = path + ".recompact";
@@ -349,7 +357,7 @@ bool BuildLog::Recompact(const std::string& path, const BuildLogUser& user,
     return false;
   }
 
-  if (fprintf(f, kFileSignature, kCurrentVersion) < 0) {
+  if (!WriteSignature(f, path)) {
     *err = strerror(errno);
     fclose(f);
     return false;
@@ -381,7 +389,7 @@ bool BuildLog::Restat(const StringPiece path,
                       const DiskInterface& disk_interface,
                       const int output_count, char** outputs,
                       std::string* const err) {
-  METRIC_RECORD(".ninja_log restat");
+  METRIC_RECORD(".shuriken_log restat");
 
   Close();
   std::string temp_path = path.AsString() + ".restat";
@@ -391,7 +399,7 @@ bool BuildLog::Restat(const StringPiece path,
     return false;
   }
 
-  if (fprintf(f, kFileSignature, kCurrentVersion) < 0) {
+  if (!WriteSignature(f, path)) {
     *err = strerror(errno);
     fclose(f);
     return false;

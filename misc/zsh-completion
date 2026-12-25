@@ -22,7 +22,7 @@
   then
     eval dir="${opt_args[-C]}"
   fi
-  file="build.ninja"
+  file="build.shuriken"
   if [ -n "${opt_args[-f]}" ];
   then
     eval file="${opt_args[-f]}"
@@ -63,7 +63,7 @@ _arguments \
   '(- *)'{-h,--help}'[Show help]' \
   '(- *)--version[Print shuriken version]' \
   '-C+[Change to directory before doing anything else]:directories:_directories' \
-  '-f+[Specify input build file (default=build.ninja)]:files:_files' \
+  '-f+[Specify input build file (default=build.shuriken)]:files:_files' \
   '-j+[Run N jobs in parallel (default=number of CPUs available)]:number of jobs' \
   '-l+[Do not start new jobs if the load average is greater than N]:number of jobs' \
   '-k+[Keep going until N jobs fail (default=1)]:number of jobs' \

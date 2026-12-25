@@ -5,6 +5,7 @@
 *.ilk
 /build*/
 /build*.ninja
+/build*.shuriken
 /shuriken
 /shuriken.bootstrap
 /build_log_perftest
@@ -29,7 +30,9 @@
 *.sublime-project
 *.sublime-workspace
 
-# Ninja output
+# Shuriken and Ninja output
+.shuriken_deps
+.shuriken_log
 .ninja_deps
 .ninja_log
 

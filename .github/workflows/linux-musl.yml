@@ -56,7 +56,7 @@ jobs:
         if: matrix.build_method == 'python'
         run: |
           ./shuriken all
-          python3 misc/ninja_syntax_test.py
+          python3 misc/shuriken_syntax_test.py
           # python3 misc/output_test.py
 
       - name: Move shuriken binary

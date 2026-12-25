@@ -89,13 +89,21 @@ bool ManifestParser::Parse(const string& filename, const string& input,
     case Lexer::IDENT: {
       lexer_.UnreadToken();
       string name;
+      // The name of `subninja` in Shuriken's own files.
+      if (lexer_.ReadIdent(&name) && name == "subshuriken") {
+        if (!ParseFileInclude(true, err))
+          return false;
+        break;
+      }
+      lexer_.UnreadToken();
       EvalString let_value;
       if (!ParseLet(&name, &let_value, err))
         return false;
       string value = let_value.Evaluate(env_);
-      // Check ninja_required_version immediately so we can exit
+      // Check shuriken_required_version immediately so we can exit
       // before encountering any syntactic surprises.
-      if (name == "ninja_required_version")
+      if (name == "shuriken_required_version" ||
+          name == "ninja_required_version")
         CheckShurikenVersion(value, &lexer_.manifest_version_major, &lexer_.manifest_version_minor);
       env_->AddBinding(name, value);
       break;

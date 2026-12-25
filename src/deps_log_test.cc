@@ -357,7 +357,10 @@ TEST_F(DepsLogTest, InvalidHeader) {
     "# ninjad",                      // Truncated first line.
     "# ninjadeps\n",                 // No version int.
     "# ninjadeps\n\001\002",         // Truncated version int.
-    "# ninjadeps\n\001\002\003\004"  // Invalid version int.
+    "# ninjadeps\n\001\002\003\004", // Invalid version int.
+    "# shurikendeps\n",              // The same, with Shuriken's signature.
+    "# shurikendeps\n\001\002",
+    "# shurikendeps\n\001\002\003\004"
   };
   for (size_t i = 0; i < sizeof(kInvalidHeaders) / sizeof(kInvalidHeaders[0]);
        ++i) {
@@ -564,8 +567,8 @@ TEST_F(DepsLogTest, MalformedDepsLog) {
   ASSERT_EQ(FileReader::Okay, disk.ReadFile(kTestFilename,
                                           &original_contents, &err));
 
-  const size_t version_offset = 12;
-  ASSERT_EQ("# ninjadeps\n", original_contents.substr(0, version_offset));
+  const size_t version_offset = 15;
+  ASSERT_EQ("# shurikendeps\n",original_contents.substr(0, version_offset));
 #if defined(_WIN32) || (defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
   ASSERT_EQ('\x04', original_contents[version_offset + 0]);
   ASSERT_EQ('\x00', original_contents[version_offset + 1]);

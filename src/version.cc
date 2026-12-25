@@ -41,7 +41,7 @@ void CheckShurikenVersion(const string& version, int* file_major,
 
   if (bin_major > *file_major) {
     Warning("shuriken executable version (%s) greater than build file "
-            "ninja_required_version (%s); versions may be incompatible.",
+            "shuriken_required_version (%s); versions may be incompatible.",
             kShurikenVersion, version.c_str());
     return;
   }
@@ -49,7 +49,7 @@ void CheckShurikenVersion(const string& version, int* file_major,
   if ((bin_major == *file_major && bin_minor < *file_minor) ||
       bin_major < *file_major) {
     Fatal("shuriken version (%s) incompatible with build file "
-          "ninja_required_version version (%s).",
+          "shuriken_required_version version (%s).",
           kShurikenVersion, version.c_str());
   }
 }

@@ -1,9 +1,10 @@
 # Shuriken
 
 Shuriken is a fork of [Ninja](https://github.com/ninja-build/ninja) that makes builds with nothing to do faster. It
-reads the same `build.ninja` files, keeps the same `.ninja_log` and `.ninja_deps`, and uses `NINJA_STATUS`, so you can
-switch between the two in the same build folder. Tools that look for `ninja` have an option for another program (Meson:
-the `NINJA` environment variable; CMake: `CMAKE_MAKE_PROGRAM`).
+builds `build.shuriken`, which [Kaon](https://github.com/lsfnts/kaon) writes. The language is Ninja's, and old names
+still work. If there is only a `build.ninja`, Shuriken builds that, and keeps its logs in Ninja's files, so you can
+switch between the two there. Tools that look for `ninja` have an option for another program (Meson: the `NINJA`
+environment variable; CMake: `CMAKE_MAKE_PROGRAM`).
 
 It can also rerun a command when an environment variable changes: list `env:NAME` in the command's depfile (Ninja reruns
 such a command on every build instead), or set `env_deps = NAME` on the build statement (Ninja ignores this).
@@ -33,7 +34,7 @@ via CMake. For more details see
 ./configure.py --bootstrap
 ```
 
-This will generate the `shuriken` binary and a `build.ninja` file you can now use
+This will generate the `shuriken` binary and a `build.shuriken` file you can now use
 to build Shuriken with itself.
 
 If you have a GoogleTest source directory, you can build the tests

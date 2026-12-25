@@ -193,5 +193,5 @@ jobs:
           # compiler warnings in <stdio.h> with ubuntu:24.04. See issue #2615
           python3 configure.py --bootstrap
           ./shuriken all
-          python3 misc/ninja_syntax_test.py
+          python3 misc/shuriken_syntax_test.py
           ./misc/output_test.py

@@ -69,7 +69,7 @@ StatusPrinter::StatusPrinter(const BuildConfig& config)
     printer_.set_smart_terminal(false);
 
   if (config.progress_status_format) {
-    // --status uses Ninja-style variable expansion ($var / ${var}).
+    // --status uses Shuriken-style variable expansion ($var / ${var}).
     // Append a newline because Lexer::ReadVarValue terminates on \n.
     string input = string(config.progress_status_format) + "\n";
     Lexer lexer;
@@ -80,7 +80,9 @@ StatusPrinter::StatusPrinter(const BuildConfig& config)
       Fatal("invalid --status: %s", err.c_str());
     progress_status_format_ = NULL;
   } else {
-    progress_status_format_ = getenv("NINJA_STATUS");
+    progress_status_format_ = getenv("SHURIKEN_STATUS");
+    if (!progress_status_format_)
+      progress_status_format_ = getenv("NINJA_STATUS");
     if (!progress_status_format_)
       progress_status_format_ = "[%f/%t] ";
   }
@@ -426,7 +428,7 @@ string StatusPrinter::FormatProgressStatus(const char* progress_status_format,
       }
 
       default:
-        Fatal("unknown placeholder '%%%c' in $NINJA_STATUS", *s);
+        Fatal("unknown placeholder '%%%c' in $SHURIKEN_STATUS", *s);
         return "";
       }
     } else {
@@ -532,7 +534,7 @@ void StatusPrinter::PrintStatus(const Edge* edge, int64_t time_millis) {
     // For `--status`, the description is only shown if the user includes
     // `$description` in the format string. In verbose mode (or when the
     // description is empty) `$description` resolves to the command, matching
-    // the NINJA_STATUS / default behaviour.
+    // the SHURIKEN_STATUS / default behaviour.
     StatusFormatEnv env(this, description);
     to_print = status_eval_->Evaluate(&env);
   } else {

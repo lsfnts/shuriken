@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include <algorithm>
 #include <cstdlib>
@@ -256,7 +257,7 @@ struct Tool {
     /// the current working directory (as early as possible).
     RUN_AFTER_FLAGS,
 
-    /// Run after loading build.ninja.
+    /// Run after loading build.shuriken.
     RUN_AFTER_LOAD,
 
     /// Run after loading the build/deps logs.
@@ -282,7 +283,8 @@ void Usage(const BuildConfig& config) {
 "                 (e.g. --status '[$finished/$total] ')\n"
 "\n"
 "  -C DIR   change to DIR before doing anything else\n"
-"  -f FILE  specify input build file [default=build.ninja]\n"
+"  -f FILE  specify input build file [default=build.shuriken,\n"
+"           or build.ninja if there is none]\n"
 "\n"
 "  -j N     run N jobs in parallel (0 means infinity) [default=%d on this system]\n"
 "  -k N     keep going until N jobs fail (0 means infinity) [default=1]\n"
@@ -1207,7 +1209,7 @@ int ShurikenMain::ToolRestat(const Options* options, int argc, char* argv[]) {
   argv += optind;
   argc -= optind;
 
-  string log_path = ".ninja_log";
+  string log_path = config_.ninja_names ? ".ninja_log" : ".shuriken_log";
   if (!build_dir_.empty())
     log_path = build_dir_ + "/" + log_path;
 
@@ -1538,7 +1540,7 @@ bool WarningEnable(const string& name, Options* options) {
 }
 
 bool ShurikenMain::OpenBuildLog(bool recompact_only) {
-  string log_path = ".ninja_log";
+  string log_path = config_.ninja_names ? ".ninja_log" : ".shuriken_log";
   if (!build_dir_.empty())
     log_path = build_dir_ + "/" + log_path;
 
@@ -1577,7 +1579,7 @@ bool ShurikenMain::OpenBuildLog(bool recompact_only) {
 /// Open the deps log: load it, then open for writing.
 /// @return false on error.
 bool ShurikenMain::OpenDepsLog(bool recompact_only) {
-  string path = ".ninja_deps";
+  string path = config_.ninja_names ? ".ninja_deps" : ".shuriken_deps";
   if (!build_dir_.empty())
     path = build_dir_ + "/" + path;
 
@@ -1963,7 +1965,6 @@ NORETURN void real_main(int argc, char** argv) {
   // expensive cleanup when destructing ShurikenMain.
   BuildConfig config;
   Options options = {};
-  options.input_file = "build.ninja";
 
   setvbuf(stdout, NULL, _IOLBF, BUFSIZ);
   options.shuriken_command = argv[0];
@@ -1996,6 +1997,15 @@ NORETURN void real_main(int argc, char** argv) {
       Fatal("chdir to '%s' - %s", options.working_dir, strerror(errno));
     }
   }
+
+  if (!options.input_file) {
+    options.input_file = "build.shuriken";
+    // Other tools write `build.ninja`.
+    struct stat st;
+    if (stat("build.shuriken", &st) != 0 && stat("build.ninja", &st) == 0)
+      options.input_file = "build.ninja";
+  }
+  config.ninja_names = string_view(options.input_file).ends_with(".ninja");
 
   if (options.tool && options.tool->when == Tool::RUN_AFTER_FLAGS) {
     // None of the RUN_AFTER_FLAGS actually use a ShurikenMain, but it's needed

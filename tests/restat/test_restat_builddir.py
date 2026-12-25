@@ -28,10 +28,10 @@ class RestatBuildDirTest(unittest.TestCase):
         shutil.rmtree(self.test_dir, ignore_errors=True)
 
     def test_restat_with_builddir(self):
-        """Test that shuriken -t restat updates mtime in builddir/.ninja_log."""
+        """Test that shuriken -t restat updates mtime in builddir/.shuriken_log."""
 
-        # Create a simple build.ninja file with builddir
-        build_ninja = """
+        # Create a simple build.shuriken file with builddir
+        build_shuriken = """
 builddir = build
 
 rule touch
@@ -40,19 +40,19 @@ rule touch
 
 build output.txt: touch
 """
-        with open("build.ninja", "w") as f:
-            f.write(build_ninja)
+        with open("build.shuriken", "w") as f:
+            f.write(build_shuriken)
 
         # Run shuriken to build the output
         result = subprocess.run([SHURIKEN_PATH], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, f"Initial build failed: {result.stderr}")
         self.assertTrue(os.path.exists("output.txt"), "output.txt was not created")
         self.assertTrue(
-            os.path.exists("build/.ninja_log"), "build/.ninja_log was not created"
+            os.path.exists("build/.shuriken_log"), "build/.shuriken_log was not created"
         )
 
-        # Read the original .ninja_log to get the initial mtime
-        with open("build/.ninja_log", "r") as f:
+        # Read the original .shuriken_log to get the initial mtime
+        with open("build/.shuriken_log", "r") as f:
             log_lines = f.readlines()
 
         # Find the entry for output.txt
@@ -63,7 +63,7 @@ build output.txt: touch
                 break
 
         self.assertNotEqual(
-            output_entry, "", "output.txt not found in build/.ninja_log"
+            output_entry, "", "output.txt not found in build/.shuriken_log"
         )
 
         # Parse the log entry: start_time\tend_time\tmtime\toutput\tcommand_hash
@@ -98,8 +98,8 @@ build output.txt: touch
             result.returncode, 0, f"shuriken -t restat failed: {result.stderr}"
         )
 
-        # Read the updated .ninja_log
-        with open("build/.ninja_log", "r") as f:
+        # Read the updated .shuriken_log
+        with open("build/.shuriken_log", "r") as f:
             updated_log_lines = f.readlines()
 
         # Find the updated entry for output.txt
@@ -110,7 +110,7 @@ build output.txt: touch
                 break
 
         self.assertNotEqual(
-            updated_entry, "", "output.txt not found in updated build/.ninja_log"
+            updated_entry, "", "output.txt not found in updated build/.shuriken_log"
         )
 
         # Parse the updated log entry
@@ -124,6 +124,6 @@ build output.txt: touch
         self.assertGreater(
             updated_mtime,
             original_mtime,
-            f"mtime in build/.ninja_log should have been updated. "
+            f"mtime in build/.shuriken_log should have been updated. "
             f"Original: {original_mtime}, Updated: {updated_mtime}",
         )

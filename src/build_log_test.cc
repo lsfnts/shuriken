@@ -71,7 +71,7 @@ TEST_F(BuildLogTest, WriteRead) {
 }
 
 TEST_F(BuildLogTest, FirstWriteAddsSignature) {
-  const char kExpectedVersion[] = "# ninja log vX\n";
+  const char kExpectedVersion[] = "# shuriken log vX\n";
   const size_t kVersionPos = strlen(kExpectedVersion) - 2;  // Points at 'X'.
 
   BuildLog log;
@@ -98,6 +98,27 @@ TEST_F(BuildLogTest, FirstWriteAddsSignature) {
   if (contents.size() >= kVersionPos)
     contents[kVersionPos] = 'X';
   EXPECT_EQ(kExpectedVersion, contents);
+}
+
+// Ninja has to be able to read its own file again.
+TEST_F(BuildLogTest, NinjaFileKeepsSignature) {
+  ScopedTempDir temp_dir;
+  temp_dir.CreateAndEnter("Shuriken-BuildLogTest");
+  std::string contents, err;
+  for (const char* path : { ".ninja_log", ".shuriken_log" }) {
+    BuildLog log;
+    EXPECT_TRUE(log.OpenForWrite(path, *this, &err));
+    log.Close();
+    EXPECT_EQ(LOAD_SUCCESS, log.Load(path, &err));
+    EXPECT_TRUE(log.Recompact(path, *this, &err));
+    EXPECT_EQ("", err);
+    contents.clear();
+    ASSERT_EQ(0, ReadFile(path, &contents, &err));
+    EXPECT_EQ(path == std::string(".ninja_log") ? "# ninja log v7\n"
+                                                : "# shuriken log v7\n",
+              contents);
+  }
+  temp_dir.Cleanup();
 }
 
 TEST_F(BuildLogTest, DoubleEntry) {

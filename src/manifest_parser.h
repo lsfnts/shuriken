@@ -65,7 +65,7 @@ struct PathsReader {
   std::vector<EvalString> paths_;
 };
 
-/// Parses .ninja files.
+/// Parses .shuriken files, and .ninja files.
 struct ManifestParser : public Parser {
   ManifestParser(State* state, FileReader* file_reader,
                  ManifestParserOptions options = ManifestParserOptions());
@@ -95,7 +95,7 @@ struct ManifestParser : public Parser {
   bool ParseEdge(std::string* err);
   bool ParseDefault(std::string* err);
 
-  /// Parse either a 'subninja' or 'include' line.
+  /// Parse either a 'subshuriken' ('subninja') or 'include' line.
   bool ParseFileInclude(bool new_scope, std::string* err);
 
   BindingEnv* env_;
