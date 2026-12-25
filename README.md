@@ -5,6 +5,9 @@ reads the same `build.ninja` files, keeps the same `.ninja_log` and `.ninja_deps
 switch between the two in the same build folder. Tools that look for `ninja` have an option for another program (Meson:
 the `NINJA` environment variable; CMake: `CMAKE_MAKE_PROGRAM`).
 
+It can also rerun a command when an environment variable changes: list `env:NAME` in the command's depfile (Ninja reruns
+such a command on every build instead), or set `env_deps = NAME` on the build statement (Ninja ignores this).
+
 See `doc/manual.asciidoc`, or [Ninja's manual](https://ninja-build.org/manual.html), for background and more details.
 
 Binaries of the original Ninja for Linux, Mac and Windows are available on

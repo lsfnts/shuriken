@@ -25,9 +25,11 @@
 #include "depfile_parser.h"
 #include "deps_log.h"
 #include "disk_interface.h"
+#include "env_dep.h"
 #include "manifest_parser.h"
 #include "metrics.h"
 #include "state.h"
+#include "string_piece_util.h"
 #include "util.h"
 
 using namespace std;
@@ -294,6 +296,14 @@ bool RecomputeOutputsDirtyCache::RecomputeOutputDirty(
 }  // namespace
 
 bool Node::Stat(DiskInterface* disk_interface, string* err) {
+  if (IsEnvDep(path_)) {
+    // A variable has no time stamp: it's older than anything, or missing if it
+    // changed, which makes its users dirty.
+    const bool unchanged = IsEnvDepUnchanged(path_);
+    mtime_ = unchanged ? 1 : 0;
+    exists_ = unchanged ? ExistenceStatusExists : ExistenceStatusMissing;
+    return true;
+  }
   mtime_ = disk_interface->Stat(path_, err);
   if (mtime_ == -1) {
     return false;
@@ -409,9 +419,14 @@ bool DependencyScan::RecomputeNodeDirty(Node* node, std::vector<Node*>* stack,
     // This node has no in-edge; it is dirty if it is missing.
     if (!node->StatIfNecessary(disk_interface_, err))
       return false;
-    if (!node->exists())
-      explanations_.Record(node, "%s has no in-edge and is missing",
-                           node->path().c_str());
+    if (!node->exists()) {
+      if (IsEnvDep(node->path()))
+        explanations_.Record(node, "environment variable %s changed",
+                             EnvDepName(node->path()).c_str());
+      else
+        explanations_.Record(node, "%s has no in-edge and is missing",
+                             node->path().c_str());
+    }
     node->set_dirty(!node->exists());
     return true;
   }
@@ -824,6 +839,13 @@ std::string Edge::EvaluateCommand(const bool incl_rsp_file) const {
     string rspfile_content = GetBinding("rspfile_content");
     if (!rspfile_content.empty())
       command += ";rspfile=" + rspfile_content;
+    const string env_deps = GetBinding("env_deps");
+    if (!env_deps.empty()) {
+      for (StringPiece name : SplitStringPiece(env_deps, ' ')) {
+        if (!name.empty())
+          command += ";" + RecordEnvDep("env:" + name.AsString());
+      }
+    }
   }
   return command;
 }

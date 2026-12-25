@@ -34,6 +34,7 @@
 #include "depfile_parser.h"
 #include "deps_log.h"
 #include "disk_interface.h"
+#include "env_dep.h"
 #include "exit_status.h"
 #include "explanations.h"
 #include "graph.h"
@@ -1270,6 +1271,16 @@ bool Builder::ExtractDeps(BuildResult::CommandCompleted& result,
     if (content.empty())
       return true;
 
+    auto add_dep = [&](StringPiece path) {
+      if (IsEnvDep(path)) {
+        deps_nodes->push_back(state_->GetNode(RecordEnvDep(path), 0));
+        return;
+      }
+      uint64_t slash_bits;
+      CanonicalizePath(const_cast<char*>(path.str_), &path.len_, &slash_bits);
+      deps_nodes->push_back(state_->GetNode(path, slash_bits));
+    };
+
     if (deps_type == "gcc") {
       DepfileParser deps(config_.depfile_parser_options);
       if (!deps.Parse(&content, err))
@@ -1278,22 +1289,16 @@ bool Builder::ExtractDeps(BuildResult::CommandCompleted& result,
       // XXX check depfile matches expected output.
       deps_nodes->reserve(deps.ins_.size());
       for (vector<StringPiece>::iterator i = deps.ins_.begin();
-           i != deps.ins_.end(); ++i) {
-        uint64_t slash_bits;
-        CanonicalizePath(const_cast<char*>(i->str_), &i->len_, &slash_bits);
-        deps_nodes->push_back(state_->GetNode(*i, slash_bits));
-      }
+           i != deps.ins_.end(); ++i)
+        add_dep(*i);
     } else {
       /* deps_type == "zero" */
       const char* ptr = content.c_str();
       const char* const end = &content.back() + 1;
       while (ptr < end) {
         StringPiece piece = ptr;
-        // ptr is advanced first, because `piece.len_` is modified by `CanonicalizePath`
         ptr += piece.size() + 1;
-        uint64_t slash_bits;
-        CanonicalizePath(const_cast<char*>(piece.str_), &piece.len_, &slash_bits);
-        deps_nodes->push_back(state_->GetNode(piece, slash_bits));
+        add_dep(piece);
       }
     }
 

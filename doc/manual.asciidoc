@@ -860,6 +860,39 @@ may result in a mixture of relative and absolute paths. Paths used by other
 build rules need to match exactly. Therefore, it is recommended to use
 relative paths in these cases.
 
+[[ref_env]]
+Environment variables
+^^^^^^^^^^^^^^^^^^^^^
+
+_(Only in Shuriken.)_
+
+Shuriken can run a command again when an environment variable changes, is
+set, or is unset.  It compares the value that Shuriken itself was started
+with, so not one that the command sets.  Only a hash of the value is
+stored.  There are two ways to name the variables.
+
+1. In the `depfile`, as `env:` and the name of the variable:
++
+----
+out.txt: script.py env:API_URL env:API_KEY
+----
++
+This needs `deps = gcc` or `deps = zero`, as the value is stored in
+`.ninja_deps`; without it, the command runs on every build.  It also does
+with Ninja, which takes `env:API_URL` for a file that doesn't exist.
+That is slower, but never misses a change.
+
+2. In `env_deps` on a build statement, separated by spaces:
++
+----
+build out.txt: fetch
+  env_deps = API_URL API_KEY
+----
++
+The values count as part of the command line, so this has no effect with
+`generator`.  Ninja ignores `env_deps`, and so *misses* changes: only use it
+in files that are always built with Shuriken.
+
 [[ref_pool]]
 Pools
 ~~~~~

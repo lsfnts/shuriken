@@ -135,6 +135,7 @@ add_library(libshuriken OBJECT
   src/disk_interface.cc
   src/edit_distance.cc
   src/elide_middle.cc
+  src/env_dep.cc
   src/eval_env.cc
   src/explanations.cc
   src/graph.cc
@@ -309,6 +310,7 @@ if(BUILD_TESTING)
     src/dyndep_parser_test.cc
     src/edit_distance_test.cc
     src/elide_middle_test.cc
+    src/env_dep_test.cc
     src/explanations_test.cc
     src/graph_test.cc
     src/jobserver_test.cc
