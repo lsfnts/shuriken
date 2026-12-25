@@ -44,6 +44,9 @@ meson test -C build
 GoogleTest is downloaded if it is not installed. Pass `-Dtests=false` to
 `meson setup` to build only the `shuriken` binary.
 
+Memory is allocated with [mimalloc](https://github.com/microsoft/mimalloc), which
+is downloaded too if it is not installed. Pass `-Dmimalloc=false` to do without it.
+
 ## Generating documentation
 
 ### Shuriken Manual

@@ -178,7 +178,17 @@ main_deps = [shuriken_dep]
 if get_option('mimalloc')
   # Only new and delete are replaced, by this file.
   main_sources += files('src/mimalloc_new_delete.cc')
-  main_deps += dependency('mimalloc')
+  main_deps += dependency('mimalloc', static: true, default_options: {
+    'default_library': 'static',
+    'override': false,
+    'c_args': [
+      # The system frees everything at once when shuriken exits.
+      '-DMI_SKIP_COLLECT_ON_EXIT=1',
+      # shuriken sets no handler for new, and the function that mimalloc has to
+      # get it clashes with that of a static libc++.
+      '-DMI_NO_CXX_NEW_HANDLER=1',
+    ],
+  })
 endif
 
 shuriken_exe = executable('shuriken', main_sources,
