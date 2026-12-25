@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_MAP_H_
-#define NINJA_MAP_H_
+#ifndef SHURIKEN_MAP_H_
+#define SHURIKEN_MAP_H_
 
 #include <algorithm>
 #include <string.h>
@@ -44,4 +44,4 @@ struct ExternalStringHashMap {
   typedef emhash8::HashMap<StringPiece, V> Type;
 };
 
-#endif // NINJA_MAP_H_
+#endif // SHURIKEN_MAP_H_

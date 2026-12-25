@@ -1,2 +1,4 @@
 option('tests', type: 'boolean', value: true,
   description: 'Build the unit tests and benchmarks (downloads GoogleTest if it is not installed)')
+option('mimalloc', type: 'boolean', value: false,
+  description: 'Allocate memory with mimalloc, which has to be installed')

@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_DEPFILE_PARSER_H_
-#define NINJA_DEPFILE_PARSER_H_
+#ifndef SHURIKEN_DEPFILE_PARSER_H_
+#define SHURIKEN_DEPFILE_PARSER_H_
 
 #include <string>
 #include <vector>
@@ -39,4 +39,4 @@ struct DepfileParser {
   DepfileParserOptions options_;
 };
 
-#endif // NINJA_DEPFILE_PARSER_H_
+#endif // SHURIKEN_DEPFILE_PARSER_H_

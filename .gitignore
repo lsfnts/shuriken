@@ -5,15 +5,16 @@
 *.ilk
 /build*/
 /build*.ninja
-/ninja
-/ninja.bootstrap
+/build*.shuriken
+/shuriken
+/shuriken.bootstrap
 /build_log_perftest
 /canon_perftest
 /clparser_perftest
 /elide_middle_perftest
 /depfile_parser_perftest
 /hash_collision_bench
-/ninja_test
+/shuriken_test
 /manifest_parser_perftest
 /graph.png
 /doc/manual.html
@@ -29,7 +30,9 @@
 *.sublime-project
 *.sublime-workspace
 
-# Ninja output
+# Shuriken and Ninja output
+.shuriken_deps
+.shuriken_log
 .ninja_deps
 .ninja_log
 

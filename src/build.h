@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_BUILD_H_
-#define NINJA_BUILD_H_
+#ifndef SHURIKEN_BUILD_H_
+#define SHURIKEN_BUILD_H_
 
 #include <cstdio>
 #include <map>
@@ -221,6 +221,8 @@ struct BuildConfig {
   };
   Verbosity verbosity = NORMAL;
   bool dry_run = false;
+  /// Keep the logs in Ninja's files, as the build file is a `.ninja` file.
+  bool ninja_names = false;
   /// Number of concurrent jobs, auto-detected or specified explicitly.
   int parallelism = 1;
   /// True if -j<count> was used on the command line.
@@ -231,7 +233,7 @@ struct BuildConfig {
   /// The maximum load average we must not exceed. A negative value
   /// means that we do not have any limit.
   double max_load_average = -0.0f;
-  /// Progress status format, as set by --status. Overrides $NINJA_STATUS
+  /// Progress status format, as set by --status. Overrides $SHURIKEN_STATUS
   /// when non-null.
   const char* progress_status_format = nullptr;
   DepfileParserOptions depfile_parser_options;
@@ -294,7 +296,7 @@ struct Builder {
 
   bool StartEdge(Edge* edge, std::string* err);
 
-  /// Update status ninja logs following a command termination.
+  /// Update status shuriken logs following a command termination.
   /// @return false if the build can not proceed further due to a fatal error.
   bool FinishCommand(BuildResult::CommandCompleted& result, std::string* err);
 
@@ -345,7 +347,7 @@ private:
 
   DependencyScan scan_;
 
-  // Shuriken optional subsystems (non-owning, configured by NinjaMain or tests).
+  // Shuriken optional subsystems (non-owning, configured by ShurikenMain or tests).
   shuriken::ContentDigestLog* content_digest_log_ = nullptr;
   shuriken::LocalActionCache* action_cache_ = nullptr;
   shuriken::BuildTracer* tracer_ = nullptr;
@@ -377,4 +379,4 @@ private:
   void operator=(const Builder &other); // DO NOT IMPLEMENT
 };
 
-#endif  // NINJA_BUILD_H_
+#endif  // SHURIKEN_BUILD_H_

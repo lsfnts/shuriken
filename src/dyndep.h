@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_DYNDEP_LOADER_H_
-#define NINJA_DYNDEP_LOADER_H_
+#ifndef SHURIKEN_DYNDEP_LOADER_H_
+#define SHURIKEN_DYNDEP_LOADER_H_
 
 #include <map>
 #include <string>
@@ -66,4 +66,4 @@ struct DyndepLoader {
   mutable OptionalExplanations explanations_;
 };
 
-#endif  // NINJA_DYNDEP_LOADER_H_
+#endif  // SHURIKEN_DYNDEP_LOADER_H_

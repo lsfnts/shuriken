@@ -960,6 +960,21 @@ TEST_F(ParserTest, SubNinja) {
   EXPECT_EQ("varref outer", state.edges_[2]->EvaluateCommand());
 }
 
+TEST_F(ParserTest, SubShuriken) {
+  fs_.Create("test.shuriken", "var = inner\nbuild inner: varref\n");
+  ASSERT_NO_FATAL_FAILURE(AssertParse(
+"shuriken_required_version = 1.14\n"
+"rule varref\n"
+"  command = varref $var\n"
+"var = outer\n"
+"subshuriken test.shuriken\n"
+"subshuriken_like = 1\n"
+"build outer: varref\n"));
+  ASSERT_EQ(2u, state.edges_.size());
+  EXPECT_EQ("varref inner", state.edges_[0]->EvaluateCommand());
+  EXPECT_EQ("varref outer", state.edges_[1]->EvaluateCommand());
+}
+
 TEST_F(ParserTest, MissingSubNinja) {
   ManifestParser parser(&state, &fs_);
   string err;

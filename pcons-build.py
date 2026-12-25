@@ -1,9 +1,9 @@
-"""Ninja, built with pcons -- a port of its CMake build.
+"""Shuriken, built with pcons -- a port of its CMake build.
 
 Produces the same artifacts as CMakeLists.txt:
 
-    build/ninja            the binary (with browse mode where supported)
-    build/ninja_test       the test suite, when GTest is findable
+    build/shuriken            the binary (with browse mode where supported)
+    build/shuriken_test       the test suite, when GTest is findable
     build/*_perftest       the benchmarks, plus build/hash_collision_bench
 
 and covers the same configure logic: the ppoll() probe, warning-flag
@@ -14,12 +14,12 @@ probe for browse-mode support.
 
     pcons test             the GTest suite, one test per discovered case
     pcons run perftests    run every benchmark
-    pcons install          CMake's install(TARGETS ninja), plus COPYING
+    pcons install          CMake's install(TARGETS shuriken), plus COPYING
                            and README.md; PCONS_INSTALL_PREFIX picks where
     pcons tarball          package that install tree (no CMake equivalent)
 
 CMake's options carry over as build variables:
-  NINJA_BUILD_BINARY, NINJA_FORCE_PSELECT, NINJA_CLANG_TIDY.
+  SHURIKEN_BUILD_BINARY, SHURIKEN_FORCE_PSELECT, SHURIKEN_CLANG_TIDY.
 
 Needs pcons 0.29.0 or later (`uvx pcons` gets the latest).
 """
@@ -43,17 +43,17 @@ system = platform.system()
 aix = system == "AIX"
 ibm_i = system in ("AIX", "OS400")
 
-project = Project("ninja")
+project = Project("shuriken")
 env = project.Environment(toolchain="c")
-env.cxx.set_standard("c++17")
+env.cxx.set_standard("c++20")
 variant = get_variant(default="release")
 env.set_variant(variant)
 
-# CMake's option() lines. NINJA_BUILD_BINARY=0 builds the library and tests
-# but not the binary; NINJA_FORCE_PSELECT=1 skips the ppoll() probe so the
+# CMake's option() lines. SHURIKEN_BUILD_BINARY=0 builds the library and tests
+# but not the binary; SHURIKEN_FORCE_PSELECT=1 skips the ppoll() probe so the
 # pselect() path is used even where ppoll() exists.
-build_binary = get_var("NINJA_BUILD_BINARY", True)
-force_pselect = get_var("NINJA_FORCE_PSELECT", False)
+build_binary = get_var("SHURIKEN_BUILD_BINARY", True)
+force_pselect = get_var("SHURIKEN_FORCE_PSELECT", False)
 
 # CMake's check_ipo_supported + INTERPROCEDURAL_OPTIMIZATION_RELEASE: LTO
 # for release builds, where the toolchain supports it.
@@ -64,8 +64,8 @@ if variant == "release" and env.has_preset("lto"):
 config = Configure(build_dir=project.build_dir)
 checks = ToolChecks(config, env, "cxx")
 
-# CMake's NINJA_CLANG_TIDY / CXX_CLANG_TIDY.
-if get_var("NINJA_CLANG_TIDY", False):
+# CMake's SHURIKEN_CLANG_TIDY / CXX_CLANG_TIDY.
+if get_var("SHURIKEN_CLANG_TIDY", False):
     env.use_clang_tidy(args=["--use-color"])
 
 # --- compiler flags (CMakeLists "compiler flags" section) -------------------
@@ -124,8 +124,8 @@ if re2c is not None and re2c.version and int(re2c.version) >= 20000:
 else:
     re2c_sources = ["src/depfile_parser.cc", "src/lexer.cc"]
 
-libninja_re2c = project.ObjectLibrary("libninja-re2c", env, sources=re2c_sources)
-libninja_re2c.private.include_dirs.append("src")
+libshuriken_re2c = project.ObjectLibrary("libshuriken-re2c", env, sources=re2c_sources)
+libshuriken_re2c.private.include_dirs.append("src")
 
 # --- browse mode: supported where inline.sh works and fork/pipe exist -------
 
@@ -167,6 +167,7 @@ core_sources = [
         "disk_interface",
         "edit_distance",
         "elide_middle",
+        "env_dep",
         "eval_env",
         "explanations",
         "graph",
@@ -180,6 +181,7 @@ core_sources = [
         "missing_deps",
         "parser",
         "real_command_runner",
+        "simd_bytes",
         "state",
         "status_printer",
         "string_piece_util",
@@ -204,33 +206,33 @@ if ibm_i:
     env.cxx.defines.append("__STDC_FORMAT_MACROS")
     env.cc.defines.append("__STDC_FORMAT_MACROS")
 
-libninja = project.ObjectLibrary("libninja", env, sources=core_sources)
+libshuriken = project.ObjectLibrary("libshuriken", env, sources=core_sources)
 
 if win or ibm_i:
-    # No getopt_long in libc there, so ninja ships its own. CMake compiles it
-    # as C++ (LANGUAGE CXX) so a C++-only toolchain can build ninja; pcons
+    # No getopt_long in libc there, so shuriken ships its own. CMake compiles it
+    # as C++ (LANGUAGE CXX) so a C++-only toolchain can build shuriken; pcons
     # picks the tool by suffix, so point the C tool at the C++ compiler for
     # this one source file.
     with env.override() as getopt_env:
         getopt_env.cc.cmd = env.cxx.cmd
         getopt_env.cc.flags = [*env.cxx.flags, "/TP" if msvc_style else "-xc++"]
-        libninja.add_sources(["src/getopt.c"], env=getopt_env)
+        libshuriken.add_sources(["src/getopt.c"], env=getopt_env)
 if aix:
     # perfstat_cpu_total(), used by GetLoadAverage(). Public: it is the
-    # linked binaries that need it, not libninja's own compiles.
-    libninja.public.link_libs.append("perfstat")
+    # linked binaries that need it, not libshuriken's own compiles.
+    libshuriken.public.link_libs.append("perfstat")
 
-# --- the ninja binary -------------------------------------------------------
+# --- the shuriken binary -------------------------------------------------------
 
 # CMake wraps the binary, its browse support and install in
-# if(NINJA_BUILD_BINARY); so does this.
+# if(SHURIKEN_BUILD_BINARY); so does this.
 if build_binary:
-    ninja = project.Program("ninja", env, sources=["src/ninja.cc"])
-    ninja.link(libninja, libninja_re2c)
+    shuriken = project.Program("shuriken", env, sources=["src/shuriken.cc"])
+    shuriken.link(libshuriken, libshuriken_re2c)
     if win and msvc_style:
         # The SxS manifest, embedded by the linker (/MANIFESTINPUT): a
         # .manifest source is all pcons needs.
-        ninja.add_sources(["windows/ninja.manifest"])
+        shuriken.add_sources(["windows/shuriken.manifest"])
 
     if browse:
         # Inline src/browse.py into a header; browse.cc includes it as
@@ -253,32 +255,32 @@ if build_binary:
             name="browse_py",
         )
         # Only browse.cc needs the interpreter name and that header; the
-        # feature define goes on the whole binary, since ninja.cc registers
+        # feature define goes on the whole binary, since shuriken.cc registers
         # the tool.
-        python = get_var("NINJA_PYTHON", "python")
+        python = get_var("SHURIKEN_PYTHON", "python")
         browse_env = env.clone(name="browse")
-        browse_env.cxx.defines.append(("NINJA_PYTHON", f'"{python}"'))
+        browse_env.cxx.defines.append(("SHURIKEN_PYTHON", f'"{python}"'))
         browse_env.cxx.includes.append(project.build_dir)
-        ninja.add_sources(["src/browse.cc"], env=browse_env)
-        ninja.depends(browse_py)
-        ninja.private.defines.append("NINJA_HAVE_BROWSE")
+        shuriken.add_sources(["src/browse.cc"], env=browse_env)
+        shuriken.depends(browse_py)
+        shuriken.private.defines.append("SHURIKEN_HAVE_BROWSE")
 
-    project.Default(ninja)
+    project.Default(shuriken)
 
-    # CMake's install(TARGETS ninja): a binary goes to <prefix>/bin.
-    # `pcons install` (or `ninja install`) copies it there;
+    # CMake's install(TARGETS shuriken): a binary goes to <prefix>/bin.
+    # `pcons install` (or `shuriken install`) copies it there;
     # Use PCONS_INSTALL_PREFIX to set the prefix, default dist/.
-    installed = project.Install("bin", [ninja])
+    installed = project.Install("bin", [shuriken])
     # There's no man page; doc/manual.html would belong here too, but
     # building it needs asciidoc, which the CMake build doesn't wire
     # up either. Easy to add.
-    docs = project.Install("share/doc/ninja", ["COPYING", "README.md"])
+    docs = project.Install("share/doc/shuriken", ["COPYING", "README.md"])
     project.Alias("install", installed, docs)
 
     # Bonus: a release tarball, since it's easy in pcons.
-    # `pcons tarball` (or `ninja tarball`) writes ninja-<variant>.tar.gz
+    # `pcons tarball` (or `shuriken tarball`) writes shuriken-<variant>.tar.gz
     # into the build directory.
-    # Packaged from the install tree, so the archive holds bin/ninja and
+    # Packaged from the install tree, so the archive holds bin/shuriken and
     # share/doc/... rather than the paths things happened to be built at.
     prefix = Path(get_var("PCONS_INSTALL_PREFIX", project.root_dir / "dist"))
     # base_dir is compared against the paths as the archive step sees them,
@@ -288,7 +290,7 @@ if build_binary:
     )
     tarball = project.Tarfile(
         env,
-        output=f"ninja-{variant}.tar.gz",
+        output=f"shuriken-{variant}.tar.gz",
         sources=[installed, docs],
         base_dir=prefix_from_build,
         compression="gzip",
@@ -312,6 +314,7 @@ if gtest is not None:
             "dyndep_parser_test",
             "edit_distance_test",
             "elide_middle_test",
+            "env_dep_test",
             "explanations_test",
             "graph_test",
             "jobserver_test",
@@ -320,7 +323,8 @@ if gtest is not None:
             "lexer_test",
             "manifest_parser_test",
             "missing_deps_test",
-            "ninja_test",
+            "shuriken_test",
+            "simd_bytes_test",
             "state_test",
             "string_piece_test",
             "string_piece_util_test",
@@ -334,22 +338,22 @@ if gtest is not None:
             "src/includes_normalize_test.cc",
             "src/msvc_helper_test.cc",
         ]
-    ninja_test = project.Program("ninja_test", env, sources=test_sources)
-    ninja_test.link(libninja, libninja_re2c, gtest)
+    shuriken_test = project.Program("shuriken_test", env, sources=test_sources)
+    shuriken_test.link(libshuriken, libshuriken_re2c, gtest)
     if win and msvc_style:
-        ninja_test.add_sources(["windows/ninja.manifest"])
+        shuriken_test.add_sources(["windows/shuriken.manifest"])
         # Silence warnings about using unlink rather than _unlink.
-        ninja_test.private.defines.append("_CRT_NONSTDC_NO_DEPRECATE")
+        shuriken_test.private.defines.append("_CRT_NONSTDC_NO_DEPRECATE")
     if sys.platform == "linux":
-        ninja_test.private.link_libs.append("pthread")
+        shuriken_test.private.link_libs.append("pthread")
     # CMake registers the binary as one CTest entry; pcons can ask gtest for
     # its cases, so each becomes a test that can be filtered, timed and
     # reported on its own.
     # Note: we run these serially because several fixtures (BuildLogTest,
     # DepsLogTest) use a fixed temp filename in the working directory,
     # which made parallel runs fail.
-    project.Test("ninja_test", ninja_test, discover="gtest", serial=True)
-    project.Default(ninja_test)
+    project.Test("shuriken_test", shuriken_test, discover="gtest", serial=True)
+    project.Default(shuriken_test)
 
 # 32-bit AIX only: these two need more than the standard 256M shared
 # stack/heap.
@@ -367,7 +371,7 @@ for perftest in (
     "manifest_parser_perftest",
 ):
     bench = project.Program(perftest, env, sources=[f"src/{perftest}.cc"])
-    bench.link(libninja, libninja_re2c)
+    bench.link(libshuriken, libshuriken_re2c)
     if aix32 and perftest in AIX_BIG_HEAP:
         bench.private.link_flags.append("-Wl,-bmaxdata:0x80000000")
     benches.append(bench)
@@ -390,7 +394,7 @@ def perftests() -> None:
     depfile = build / "perftest-sample.d"
     headers = sorted((project.root_dir / "src").glob("*.h"))
     prereqs = " ".join(f"src/{h.name}" for h in headers)
-    depfile.write_text(f"obj/ninja.o: src/ninja.cc {prereqs}\n")
+    depfile.write_text(f"obj/shuriken.o: src/shuriken.cc {prereqs}\n")
 
     args = {"depfile_parser_perftest": [str(depfile)]}
     for bench in benches:

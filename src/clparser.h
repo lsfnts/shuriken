@@ -12,13 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_CLPARSER_H_
-#define NINJA_CLPARSER_H_
+#ifndef SHURIKEN_CLPARSER_H_
+#define SHURIKEN_CLPARSER_H_
 
 #include <set>
 #include <string>
 
-/// Visual Studio's cl.exe requires some massaging to work with Ninja;
+/// Visual Studio's cl.exe requires some massaging to work with Shuriken;
 /// for example, it emits include information on stderr in a funny
 /// format when building with /showIncludes.  This class parses this
 /// output.
@@ -48,4 +48,4 @@ struct CLParser {
   std::set<std::string> includes_;
 };
 
-#endif  // NINJA_CLPARSER_H_
+#endif  // SHURIKEN_CLPARSER_H_

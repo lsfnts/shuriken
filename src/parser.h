@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_PARSER_H_
-#define NINJA_PARSER_H_
+#ifndef SHURIKEN_PARSER_H_
+#define SHURIKEN_PARSER_H_
 
 #include <string>
 #include <vector>
@@ -51,4 +51,4 @@ private:
                      std::string* err) = 0;
 };
 
-#endif  // NINJA_PARSER_H_
+#endif  // SHURIKEN_PARSER_H_

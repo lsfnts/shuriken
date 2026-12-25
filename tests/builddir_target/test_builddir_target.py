@@ -8,14 +8,14 @@ import subprocess
 import tempfile
 import unittest
 
-NINJA_PATH = os.path.abspath("./ninja")
+SHURIKEN_PATH = os.path.abspath("./shuriken")
 
 
 class BuilddirTargetTest(unittest.TestCase):
     """Test that targets can be found via $builddir fallback."""
 
     def setUp(self):
-        self.test_dir = tempfile.mkdtemp(prefix="ninja_builddir_target_test_")
+        self.test_dir = tempfile.mkdtemp(prefix="shuriken_builddir_target_test_")
         self.original_dir = os.getcwd()
         os.chdir(self.test_dir)
 
@@ -23,9 +23,9 @@ class BuilddirTargetTest(unittest.TestCase):
         os.chdir(self.original_dir)
         shutil.rmtree(self.test_dir, ignore_errors=True)
 
-    def _run_ninja(self, *args):
+    def _run_shuriken(self, *args):
         result = subprocess.run(
-            [NINJA_PATH] + list(args), capture_output=True, text=True
+            [SHURIKEN_PATH] + list(args), capture_output=True, text=True
         )
         return result
 
@@ -41,7 +41,7 @@ class BuilddirTargetTest(unittest.TestCase):
                 "build $builddir/foo: touch\n"
             )
 
-        result = self._run_ninja("foo")
+        result = self._run_shuriken("foo")
         self.assertEqual(result.returncode, 0, f"Build failed: {result.stderr}")
         self.assertTrue(os.path.exists("out/foo"), "out/foo was not created")
 
@@ -61,10 +61,10 @@ class BuilddirTargetTest(unittest.TestCase):
                 "build $builddir/foo: cp foo\n"
             )
 
-        result = self._run_ninja("foo")
+        result = self._run_shuriken("foo")
         self.assertEqual(result.returncode, 0, f"Build failed: {result.stderr}")
         # Only the exact-match target should have been built; out/foo depends on
-        # foo so if ninja built out/foo both would exist, but requesting just
+        # foo so if shuriken built out/foo both would exist, but requesting just
         # "foo" should only build the literal target.
         self.assertTrue(os.path.exists("foo"), "foo was not created")
         self.assertFalse(
@@ -82,7 +82,7 @@ class BuilddirTargetTest(unittest.TestCase):
                 "build bar: touch\n"
             )
 
-        result = self._run_ninja("nonexistent")
+        result = self._run_shuriken("nonexistent")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("unknown target", result.stderr)
 
@@ -98,7 +98,7 @@ class BuilddirTargetTest(unittest.TestCase):
                 "build $builddir/sub/bar: touch\n"
             )
 
-        result = self._run_ninja("sub/bar")
+        result = self._run_shuriken("sub/bar")
         self.assertEqual(result.returncode, 0, f"Build failed: {result.stderr}")
         self.assertTrue(os.path.exists("out/sub/bar"), "out/sub/bar was not created")
 
@@ -114,6 +114,6 @@ class BuilddirTargetTest(unittest.TestCase):
                 "build $builddir/foo: touch\n"
             )
 
-        result = self._run_ninja("nonexistent")
+        result = self._run_shuriken("nonexistent")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("unknown target", result.stderr)

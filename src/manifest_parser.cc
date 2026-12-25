@@ -29,6 +29,26 @@
 
 using namespace std;
 
+namespace {
+
+/// Whether an order-only list means the same nodes wherever it appears, i.e.
+/// it has no variable references, and nothing but paths in it.
+bool IsReusablePathList(StringPiece text) {
+  if (text.empty())
+    return false;
+  for (const char* p = text.begin(); p != text.end(); ++p) {
+    if (*p == '|' || *p == '\r' || *p == '\0')
+      return false;
+    if (*p == '$') {
+      if (++p == text.end() || (*p != ':' && *p != ' ' && *p != '$'))
+        return false;
+    }
+  }
+  return true;
+}
+
+}  // namespace
+
 ManifestParser::ManifestParser(State* state, FileReader* file_reader,
                                ManifestParserOptions options)
     : Parser(state, file_reader),
@@ -43,6 +63,9 @@ std::string ManifestParser::LookupVariable(const std::string& varname) {
 bool ManifestParser::Parse(const string& filename, const string& input,
                            string* err) {
   lexer_.Start(filename, input);
+  order_only_lists_.clear();
+  order_only_index_.clear();
+  last_order_only_ = 0;
 
   for (;;) {
     Lexer::Token token = lexer_.ReadToken();
@@ -66,14 +89,22 @@ bool ManifestParser::Parse(const string& filename, const string& input,
     case Lexer::IDENT: {
       lexer_.UnreadToken();
       string name;
+      // The name of `subninja` in Shuriken's own files.
+      if (lexer_.ReadIdent(&name) && name == "subshuriken") {
+        if (!ParseFileInclude(true, err))
+          return false;
+        break;
+      }
+      lexer_.UnreadToken();
       EvalString let_value;
       if (!ParseLet(&name, &let_value, err))
         return false;
       string value = let_value.Evaluate(env_);
-      // Check ninja_required_version immediately so we can exit
+      // Check shuriken_required_version immediately so we can exit
       // before encountering any syntactic surprises.
-      if (name == "ninja_required_version")
-        CheckNinjaVersion(value, &lexer_.manifest_version_major, &lexer_.manifest_version_minor);
+      if (name == "shuriken_required_version" ||
+          name == "ninja_required_version")
+        CheckShurikenVersion(value, &lexer_.manifest_version_major, &lexer_.manifest_version_minor);
       env_->AddBinding(name, value);
       break;
     }
@@ -182,11 +213,20 @@ bool ManifestParser::ParseRule(string* err) {
   return true;
 }
 
-bool ManifestParser::ParseLet(string* key, EvalString* value, string* err) {
+bool ManifestParser::ParseLetName(string* key, string* err) {
   if (!lexer_.ReadIdent(key))
     return lexer_.Error("expected variable name", err);
-  if (!ExpectToken(Lexer::EQUALS, err))
+  return ExpectToken(Lexer::EQUALS, err);
+}
+
+bool ManifestParser::ParseLet(string* key, EvalString* value, string* err) {
+  if (!ParseLetName(key, err))
     return false;
+  StringPiece plain;
+  if (lexer_.ReadPlainVarValue(&plain)) {
+    value->AddText(plain);
+    return true;
+  }
   if (!lexer_.ReadVarValue(value, err))
     return false;
   return true;
@@ -276,10 +316,25 @@ bool ManifestParser::ParseEdge(std::string* err) {
 
   // Add all order-only deps.
   int order_only = 0;
+  StringPiece order_only_text;
+  const std::vector<Node*>* known_order_only = nullptr;
   if (lexer_.PeekToken(Lexer::PIPE2)) {
-    order_only = paths_.ReadPaths(&lexer_, err);
-    if (order_only < 0)
-      return false;
+    if (!order_only_lists_.empty() &&
+        lexer_.SkipRestOfLine(order_only_lists_[last_order_only_].text)) {
+      known_order_only = &order_only_lists_[last_order_only_].nodes;
+    } else {
+      order_only_text = lexer_.RestOfLine();
+      auto known = order_only_index_.find(order_only_text);
+      if (known != order_only_index_.end()) {
+        last_order_only_ = known->second;
+        known_order_only = &order_only_lists_[last_order_only_].nodes;
+        lexer_.SkipTo(order_only_text.end());
+      } else {
+        order_only = paths_.ReadPaths(&lexer_, err);
+        if (order_only < 0)
+          return false;
+      }
+    }
   }
   size_t num_ins = paths_.size() - num_outs;
 
@@ -296,11 +351,18 @@ bool ManifestParser::ParseEdge(std::string* err) {
   BindingEnv* env = has_indent_token ? new BindingEnv(env_) : env_;
   while (has_indent_token) {
     string key;
-    EvalString val;
-    if (!ParseLet(&key, &val, err))
+    if (!ParseLetName(&key, err))
       return false;
 
-    env->AddBinding(key, val.Evaluate(env_));
+    StringPiece plain;
+    if (lexer_.ReadPlainVarValue(&plain)) {
+      env->AddBinding(key, plain);
+    } else {
+      EvalString val;
+      if (!lexer_.ReadVarValue(&val, err))
+        return false;
+      env->AddBinding(key, val.Evaluate(env_));
+    }
     has_indent_token = lexer_.PeekToken(Lexer::INDENT);
   }
 
@@ -340,13 +402,27 @@ bool ManifestParser::ParseEdge(std::string* err) {
   }
   edge->implicit_outs_ = implicit_outs;
 
-  edge->inputs_.reserve(num_ins);
+  edge->inputs_.reserve(num_ins +
+                        (known_order_only ? known_order_only->size() : 0));
   for (size_t i = num_outs; i < num_outs + num_ins; ++i) {
     paths_[i].Evaluate(env, &path);
     if (path.empty())
       return lexer_.Error("empty path", err);
     CanonicalizePath(&path, &slash_bits);
     state_->AddIn(edge, path, slash_bits);
+  }
+  if (known_order_only) {
+    order_only = static_cast<int>(known_order_only->size());
+    for (Node* node : *known_order_only) {
+      edge->inputs_.push_back(node);
+      node->AddOutEdge(edge);
+    }
+  } else if (order_only > 0 && IsReusablePathList(order_only_text)) {
+    last_order_only_ = order_only_lists_.size();
+    order_only_index_[order_only_text] = last_order_only_;
+    order_only_lists_.push_back(
+        { order_only_text, std::vector<Node*>(edge->inputs_.end() - order_only,
+                                              edge->inputs_.end()) });
   }
   edge->implicit_deps_ = implicit;
   edge->order_only_deps_ = order_only;
@@ -388,6 +464,7 @@ bool ManifestParser::ParseEdge(std::string* err) {
     CanonicalizePath(&dyndep, &slash_bits);
     edge->dyndep_ = state_->GetNode(dyndep, slash_bits);
     edge->dyndep_->set_dyndep_pending(true);
+    state_->has_dyndeps_ = true;
     vector<Node*>::iterator dgi =
       std::find(edge->inputs_.begin(), edge->inputs_.end(), edge->dyndep_);
     if (dgi == edge->inputs_.end()) {

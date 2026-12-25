@@ -28,7 +28,7 @@
 
 using namespace std;
 
-void RunBrowsePython(State* state, const char* ninja_command,
+void RunBrowsePython(State* state, const char* shuriken_command,
                      const char* input_file, int argc, char* argv[]) {
   // Fork off a Python process and have it run our code via its stdin.
   // (Actually the Python process becomes the parent.)
@@ -53,10 +53,10 @@ void RunBrowsePython(State* state, const char* ninja_command,
       }
 
       std::vector<const char *> command;
-      command.push_back(NINJA_PYTHON);
+      command.push_back(SHURIKEN_PYTHON);
       command.push_back("-");
-      command.push_back("--ninja-command");
-      command.push_back(ninja_command);
+      command.push_back("--shuriken-command");
+      command.push_back(shuriken_command);
       command.push_back("-f");
       command.push_back(input_file);
       for (int i = 0; i < argc; i++) {
@@ -65,7 +65,7 @@ void RunBrowsePython(State* state, const char* ninja_command,
       command.push_back(NULL);
       execvp(command[0], const_cast<char**>(&command[0]));
       if (errno == ENOENT) {
-        printf("shuriken: %s is required for the browse tool\n", NINJA_PYTHON);
+        printf("shuriken: %s is required for the browse tool\n", SHURIKEN_PYTHON);
       } else {
         perror("shuriken: execvp");
       }

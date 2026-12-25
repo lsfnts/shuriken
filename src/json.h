@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_JSON_H_
-#define NINJA_JSON_H_
+#ifndef SHURIKEN_JSON_H_
+#define SHURIKEN_JSON_H_
 
 #include <string>
 

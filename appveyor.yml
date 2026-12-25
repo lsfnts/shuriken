@@ -26,15 +26,15 @@ for:
       ps: "C:\\msys64\\usr\\bin\\bash -lc @\"\n
       pacman -S --quiet --noconfirm --needed re2c 2>&1\n
       ./configure.py --bootstrap --platform mingw 2>&1\n
-      ./ninja all\n
-      ./misc/ninja_syntax_test.py 2>&1\n\"@"
+      ./shuriken all\n
+      ./misc/shuriken_syntax_test.py 2>&1\n\"@"
   - matrix:
       only:
         - image: Ubuntu2204
     build_script:
       - ./configure.py --bootstrap
-      - ./ninja all
-      - misc/ninja_syntax_test.py
+      - ./shuriken all
+      - misc/shuriken_syntax_test.py
       - misc/output_test.py
 
 test: off

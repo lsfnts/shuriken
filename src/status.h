@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_STATUS_H_
-#define NINJA_STATUS_H_
+#ifndef SHURIKEN_STATUS_H_
+#define SHURIKEN_STATUS_H_
 
 #include <string>
 #include "exit_status.h"
@@ -53,4 +53,4 @@ struct Status {
   static Status* factory(const BuildConfig&);
 };
 
-#endif // NINJA_STATUS_H_
+#endif // SHURIKEN_STATUS_H_

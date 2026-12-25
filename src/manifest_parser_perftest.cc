@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Tests manifest parser performance.  Expects to be run in ninja's root
+// Tests manifest parser performance.  Expects to be run in shuriken's root
 // directory.
 
 #include <numeric>
@@ -44,7 +44,7 @@ using namespace std;
 
 bool WriteFakeManifests(const string& dir, string* err) {
   RealDiskInterface disk_interface;
-  TimeStamp mtime = disk_interface.Stat(dir + "/build.ninja", err);
+  TimeStamp mtime = disk_interface.Stat(dir + "/build.shuriken", err);
   if (mtime != 0)  // 0 means that the file doesn't exist yet.
     return mtime != -1;
 
@@ -62,7 +62,7 @@ int LoadManifests(bool measure_command_evaluation) {
   RealDiskInterface disk_interface;
   State state;
   ManifestParser parser(&state, &disk_interface);
-  if (!parser.Load("build.ninja", &err)) {
+  if (!parser.Load("build.shuriken", &err)) {
     fprintf(stderr, "Failed to read test data: %s\n", err.c_str());
     exit(1);
   }

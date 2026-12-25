@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_DYNDEP_PARSER_H_
-#define NINJA_DYNDEP_PARSER_H_
+#ifndef SHURIKEN_DYNDEP_PARSER_H_
+#define SHURIKEN_DYNDEP_PARSER_H_
 
 #include "eval_env.h"
 #include "parser.h"
@@ -44,4 +44,4 @@ private:
   BindingEnv env_;
 };
 
-#endif  // NINJA_DYNDEP_PARSER_H_
+#endif  // SHURIKEN_DYNDEP_PARSER_H_

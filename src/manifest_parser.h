@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_MANIFEST_PARSER_H_
-#define NINJA_MANIFEST_PARSER_H_
+#ifndef SHURIKEN_MANIFEST_PARSER_H_
+#define SHURIKEN_MANIFEST_PARSER_H_
 
 #include "parser.h"
 
@@ -21,8 +21,10 @@
 #include <vector>
 
 #include "eval_env.h"
+#include "hash_map.h"
 
 struct BindingEnv;
+struct Node;
 
 enum DupeEdgeAction {
   kDupeEdgeActionWarn,
@@ -63,7 +65,7 @@ struct PathsReader {
   std::vector<EvalString> paths_;
 };
 
-/// Parses .ninja files.
+/// Parses .shuriken files, and .ninja files.
 struct ManifestParser : public Parser {
   ManifestParser(State* state, FileReader* file_reader,
                  ManifestParserOptions options = ManifestParserOptions());
@@ -87,11 +89,13 @@ struct ManifestParser : public Parser {
   /// Parse various statement types.
   bool ParsePool(std::string* err);
   bool ParseRule(std::string* err);
+  /// Parse the "key =" part of a variable, or all of it.
+  bool ParseLetName(std::string* key, std::string* err);
   bool ParseLet(std::string* key, EvalString* val, std::string* err);
   bool ParseEdge(std::string* err);
   bool ParseDefault(std::string* err);
 
-  /// Parse either a 'subninja' or 'include' line.
+  /// Parse either a 'subshuriken' ('subninja') or 'include' line.
   bool ParseFileInclude(bool new_scope, std::string* err);
 
   BindingEnv* env_;
@@ -103,6 +107,18 @@ struct ManifestParser : public Parser {
   // subparser_ is also reused to get better reuse out of paths_.
   std::unique_ptr<ManifestParser> subparser_;
   PathsReader paths_;
+
+  // The order-only lists seen so far. Generators such as Meson repeat the same
+  // long list on every compile edge, mostly right after each other, so the last
+  // one is tried first; that takes no hashing. The texts point into the input,
+  // so these only live as long as one Parse() call.
+  struct OrderOnlyList {
+    StringPiece text;
+    std::vector<Node*> nodes;
+  };
+  std::vector<OrderOnlyList> order_only_lists_;
+  ExternalStringHashMap<size_t>::Type order_only_index_;
+  size_t last_order_only_ = 0;
 };
 
-#endif  // NINJA_MANIFEST_PARSER_H_
+#endif  // SHURIKEN_MANIFEST_PARSER_H_

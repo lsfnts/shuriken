@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_BUILD_LOG_H_
-#define NINJA_BUILD_LOG_H_
+#ifndef SHURIKEN_BUILD_LOG_H_
+#define SHURIKEN_BUILD_LOG_H_
 
 #include <stdio.h>
 
@@ -106,4 +106,4 @@ struct BuildLog {
   bool needs_recompaction_ = false;
 };
 
-#endif // NINJA_BUILD_LOG_H_
+#endif // SHURIKEN_BUILD_LOG_H_

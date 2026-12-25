@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_TEST_H_
-#define NINJA_TEST_H_
+#ifndef SHURIKEN_TEST_H_
+#define SHURIKEN_TEST_H_
 
 #include <gtest/gtest.h>
 
@@ -137,4 +137,4 @@ struct TestExplain {
 template <class T>
 struct TestEnableExplain : public TestExplain, public T {};
 
-#endif // NINJA_TEST_H_
+#endif // SHURIKEN_TEST_H_

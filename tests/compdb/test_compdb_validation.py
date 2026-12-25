@@ -8,15 +8,15 @@ import subprocess
 import tempfile
 import unittest
 
-NINJA_PATH = os.path.abspath("./ninja")
+SHURIKEN_PATH = os.path.abspath("./shuriken")
 
 
 class CompdbValidationTest(unittest.TestCase):
-    """Test that 'ninja -t compdb' excludes edges whose outputs are only
+    """Test that 'shuriken -t compdb' excludes edges whose outputs are only
     used as validation dependencies (|@)."""
 
     def setUp(self):
-        self.test_dir = tempfile.mkdtemp(prefix="ninja_compdb_test_")
+        self.test_dir = tempfile.mkdtemp(prefix="shuriken_compdb_test_")
         self.original_dir = os.getcwd()
         os.chdir(self.test_dir)
 
@@ -29,7 +29,7 @@ class CompdbValidationTest(unittest.TestCase):
     def _run_compdb(self, build_ninja, *extra_args):
         with open("build.ninja", "w") as f:
             f.write(build_ninja)
-        cmd = [NINJA_PATH, "-t", "compdb"] + list(extra_args)
+        cmd = [SHURIKEN_PATH, "-t", "compdb"] + list(extra_args)
         result = subprocess.run(cmd, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
@@ -37,7 +37,7 @@ class CompdbValidationTest(unittest.TestCase):
     def _run_compdb_targets(self, build_ninja, *targets):
         with open("build.ninja", "w") as f:
             f.write(build_ninja)
-        cmd = [NINJA_PATH, "-t", "compdb-targets"] + list(targets)
+        cmd = [SHURIKEN_PATH, "-t", "compdb-targets"] + list(targets)
         result = subprocess.run(cmd, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)

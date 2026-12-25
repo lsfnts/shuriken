@@ -26,7 +26,9 @@
 #include <direct.h>  // _mkdir
 #include <windows.h>
 
+#include <atomic>
 #include <sstream>
+#include <thread>
 #else
 #include <unistd.h>
 #endif
@@ -37,7 +39,7 @@
 
 #include "metrics.h"
 #include "shuriken_scheduler.h"
-#include "shuriken_simd.h"
+#include "simd_bytes.h"
 #include "util.h"
 
 using namespace std;
@@ -129,9 +131,26 @@ bool IsWindows7OrLater() {
       &version_info, VER_MAJORVERSION | VER_MINORVERSION, comparison);
 }
 
+/// Convert to lower case, the way both keys of the stat cache are stored.
+/// Unlike ::tolower() this doesn't look at the locale, which shuriken never sets.
+void ToLowerAscii(string* s) {
+  SimdBytes::Get().to_lower_ascii(&(*s)[0], s->size());
+}
+
+/// Split \a path into the directory to list and the lower case name in it.
+void SplitForStatCache(const string& path, string* dir, string* base) {
+  *dir = DirName(path);
+  base->assign(path, dir->empty() ? 0 : dir->size() + 1, string::npos);
+  if (*base == "..") {
+    // StatAllFilesInDir does not report any information for base = "..".
+    *base = ".";
+    *dir = path;
+  }
+  ToLowerAscii(base);
+}
+
 bool StatAllFilesInDir(const string& dir,
-                       emhash8::HashMap<string, TimeStamp>* stamps,
-                       string* err) {
+                       StatCacheMap<TimeStamp>* stamps, string* err) {
   // FindExInfoBasic + FIND_FIRST_EX_LARGE_FETCH: cuts Win32 kernel roundtrips
   // by 4-8x on large source/object directories.
   static bool can_use_basic_info = IsWindows7OrLater();
@@ -162,8 +181,8 @@ bool StatAllFilesInDir(const string& dir,
       continue;
     }
 
-    string lowername(namelen, '\0');
-    shuriken::simd::ToLowerAscii(&lowername[0], ffd.cFileName, namelen);
+    string lowername(ffd.cFileName, namelen);
+    ToLowerAscii(&lowername);
 
     if (ffd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) {
       // File is a symlink, stat the linked file.
@@ -239,19 +258,29 @@ TimeStamp RealDiskInterface::Stat(const string& path, string* err) const {
   if (!use_cache_)
     return StatSingleFile(path, err);
 
-  string dir = DirName(path);
-  string base(path.substr(dir.size() ? dir.size() + 1 : 0));
-  if (base == "..") {
-    // StatAllFilesInDir does not report any information for base = "..".
-    base = ".";
-    dir = path;
+  // Nearly all calls are for a directory that PrefetchStatCache() has listed.
+  // Look those up in one lower case copy of the path.
+  char lower[MAX_PATH + 1];
+  if (path.size() <= MAX_PATH) {
+    memcpy(lower, path.data(), path.size());
+    SimdBytes::Get().to_lower_ascii(lower, path.size());
+    const string_view name(lower, path.size());
+    const size_t slash = name.find_last_of("\\/");
+    if (slash != string_view::npos && slash > 0 && name[slash - 1] != '/' &&
+        name[slash - 1] != '\\' && name.substr(slash + 1) != "..") {
+      std::shared_lock<std::shared_mutex> rlock(cache_mu_);
+      auto listed = cache_.find(name.substr(0, slash));
+      if (listed != cache_.end()) {
+        auto file = listed->second.find(name.substr(slash + 1));
+        return file != listed->second.end() ? file->second : 0;
+      }
+    }
   }
 
-  string dir_lowercase(dir.size(), '\0');
-  if (!dir.empty())
-    shuriken::simd::ToLowerAscii(&dir_lowercase[0], dir.data(), dir.size());
-  if (!base.empty())
-    shuriken::simd::ToLowerAscii(&base[0], base.data(), base.size());
+  string dir, base;
+  SplitForStatCache(path, &dir, &base);
+  string dir_lowercase = dir;
+  ToLowerAscii(&dir_lowercase);
 
   {
     std::shared_lock<std::shared_mutex> rlock(cache_mu_);
@@ -369,7 +398,7 @@ int RealDiskInterface::RemoveFile(const string& path) {
     }
   } else if (attributes & FILE_ATTRIBUTE_READONLY) {
     // On non-Windows systems, remove() will happily delete read-only files.
-    // On Windows Ninja should behave the same:
+    // On Windows Shuriken should behave the same:
     //   https://github.com/ninja-build/ninja/issues/1886
     // Skip error checking.  If this fails, accept whatever happens below.
     SetFileAttributesA(path.c_str(), attributes & ~FILE_ATTRIBUTE_READONLY);
@@ -378,7 +407,7 @@ int RealDiskInterface::RemoveFile(const string& path) {
     // remove() deletes both files and directories. On Windows we have to
     // select the correct function (DeleteFile will yield Permission Denied when
     // used on a directory)
-    // This fixes the behavior of ninja -t clean in some cases
+    // This fixes the behavior of shuriken -t clean in some cases
     // https://github.com/ninja-build/ninja/issues/828
     if (!RemoveDirectoryA(path.c_str())) {
       DWORD win_err = GetLastError();
@@ -442,9 +471,8 @@ bool RealDiskInterface::StatBatch(const std::vector<std::string>& paths,
         if (base == "..") {
           dir = p;
         }
-        string dir_low(dir.size(), '\0');
-        if (!dir.empty())
-          shuriken::simd::ToLowerAscii(&dir_low[0], dir.data(), dir.size());
+        string dir_low = dir;
+        ToLowerAscii(&dir_low);
         if (cache_.find(dir_low) == cache_.end() &&
             unique_dirs.find(dir_low) == unique_dirs.end()) {
           unique_dirs.emplace(dir_low, dir);
@@ -513,17 +541,9 @@ bool RealDiskInterface::StatBatch(const std::vector<std::string>& paths,
           *err = "Stat(" + p + "): Filename longer than MAX_PATH";
         return false;
       }
-      string dir = DirName(p);
-      string base(p.substr(dir.size() ? dir.size() + 1 : 0));
-      if (base == "..") {
-        base = ".";
-        dir = p;
-      }
-      string dir_low(dir.size(), '\0');
-      if (!dir.empty())
-        shuriken::simd::ToLowerAscii(&dir_low[0], dir.data(), dir.size());
-      if (!base.empty())
-        shuriken::simd::ToLowerAscii(&base[0], base.data(), base.size());
+      string dir_low, base;
+      SplitForStatCache(p, &dir_low, &base);
+      ToLowerAscii(&dir_low);
       auto ci = cache_.find(dir_low);
       if (ci != cache_.end()) {
         auto di = ci->second.find(base);
@@ -584,6 +604,61 @@ void RealDiskInterface::AllowStatCache(bool allow) {
   use_cache_ = allow;
   if (!use_cache_)
     cache_.clear();
+#endif
+}
+
+void RealDiskInterface::PrefetchStatCache(const vector<const string*>& paths) {
+#ifdef _WIN32
+  if (!use_cache_)
+    return;
+  std::unique_lock<std::shared_mutex> wlock(cache_mu_);
+
+  struct Job {
+    string dir;
+    DirCache* result;
+    bool ok;
+  };
+  vector<Job> jobs;
+  string dir, base;
+  for (const string* path : paths) {
+    if (!AreLongPathsEnabled() && path->size() > MAX_PATH)
+      continue;  // Stat() reports this one.
+    SplitForStatCache(*path, &dir, &base);
+    string key = dir;
+    ToLowerAscii(&key);
+    auto added = cache_.emplace(std::move(key), DirCache());
+    if (added.second)
+      jobs.push_back(Job{ dir, &added.first->second, false });
+  }
+
+  // Listing directories is mostly time spent in the kernel, and scales well
+  // to a few threads.
+  std::atomic<size_t> next(0);
+  auto work = [&]() {
+    for (size_t i; (i = next++) < jobs.size();) {
+      string err;
+      jobs[i].ok = StatAllFilesInDir(jobs[i].dir.empty() ? "." : jobs[i].dir,
+                                     jobs[i].result, &err);
+    }
+  };
+  size_t thread_count = std::min<size_t>(
+      { 8, std::thread::hardware_concurrency(), jobs.size() / 16 });
+  vector<std::thread> threads;
+  for (size_t i = 1; i < thread_count; ++i)
+    threads.emplace_back(work);
+  work();
+  for (std::thread& thread : threads)
+    thread.join();
+
+  // Forget about failures, so that Stat() tries again and reports them.
+  for (Job& job : jobs) {
+    if (!job.ok) {
+      ToLowerAscii(&job.dir);
+      cache_.erase(job.dir);
+    }
+  }
+#else
+  (void)paths;
 #endif
 }
 

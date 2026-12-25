@@ -26,6 +26,7 @@ bool IsIgnoredWatchPath(const std::string& path) noexcept {
            path.compare(path.size() - slen, slen, suffix) == 0;
   };
   if (ends_with(".ninja_log") || ends_with(".ninja_deps") ||
+      ends_with(".shuriken_log") || ends_with(".shuriken_deps") ||
       ends_with(".shuriken_digest") || ends_with(".shuriken_graph") ||
       ends_with(".tmp")) {
     return true;

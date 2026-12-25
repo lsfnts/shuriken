@@ -95,7 +95,8 @@ class ShurikenTest(unittest.TestCase):
         return proc.stdout
 
     def forget_build(self, *outputs):
-        for name in (".ninja_log", ".ninja_deps", ".shuriken_digest", *outputs):
+        for name in (".ninja_log", ".ninja_deps", ".shuriken_log",
+                     ".shuriken_deps", ".shuriken_digest", *outputs):
             if os.path.exists(self.path(name)):
                 os.remove(self.path(name))
 
@@ -257,6 +258,74 @@ class ShurikenTest(unittest.TestCase):
         finally:
             proc.kill()
             proc.wait()
+
+    def test_watch_ignores_environment(self):
+        self.env_manifest()
+        with open(self.path("watch.txt"), "w") as log:
+            proc = subprocess.Popen([SHURIKEN, "--watch"], cwd=self.dir,
+                                    env=self.env, stdout=log,
+                                    stderr=subprocess.STDOUT)
+        try:
+            self.wait_for(proc, lambda: self.read("dep") == "unset")
+            time.sleep(1)
+            self.assertNotIn("change detected (env:", self.read("watch.txt"))
+        finally:
+            proc.kill()
+            proc.wait()
+
+    # --- build.shuriken -----------------------------------------------------
+
+    def test_build_file_names(self):
+        self.write("in", "one")
+        self.manifest("build a: cat in\n")
+        self.run_shuriken()
+        self.assertTrue(self.read(".ninja_log").startswith("# ninja log"))
+        self.assertFalse(os.path.exists(self.path(".shuriken_log")))
+        # Preferred when both are there, with logs of its own.
+        self.manifest("shuriken_required_version = 1.14\nbuild b: cat in\n",
+                      name="build.shuriken")
+        self.run_shuriken()
+        self.assertEqual(self.read("b"), "one")
+        self.assertTrue(self.read(".shuriken_log").startswith("# shuriken log"))
+        self.assertIn("no work to do", self.run_shuriken())
+        self.assertIn("no work to do", self.run_shuriken("-f", "build.ninja"))
+
+    # --- Environment variables ----------------------------------------------
+
+    def env_manifest(self):
+        self.write("env.py", """
+import os, sys
+out = sys.argv[1]
+with open("runs.log", "a") as f:
+    f.write(out + "\\n")
+with open(out, "w") as f:
+    f.write(os.environ.get("E2E_VALUE", "unset"))
+if len(sys.argv) > 2:
+    with open(sys.argv[2], "w") as f:
+        f.write(out + ": env:E2E_VALUE\\n")
+""")
+        self.manifest("rule env\n  command = $py env.py $out\n"
+                      "rule envdep\n  command = $py env.py $out $out.d\n"
+                      "  depfile = $out.d\n  deps = gcc\n"
+                      "build dep: envdep\n"
+                      "build bind: env\n  env_deps = E2E_VALUE\n",
+                      name="build.shuriken")
+
+    def test_environment_change_rebuilds(self):
+        for flags in ((), ("--no-parallel-stat",), ("--content-hash",),
+                      ("--graph-cache",), ("--cache-dir", "cache"),
+                      ("--content-hash", "--graph-cache", "--cache-dir", "c2")):
+            with self.subTest(flags=flags):
+                self.env.pop("E2E_VALUE", None)
+                self.forget_build("dep", "bind", ".shuriken_graph")
+                self.env_manifest()
+                self.run_shuriken(*flags)
+                for value in ("one", "", "one"):
+                    self.env["E2E_VALUE"] = value
+                    self.run_shuriken(*flags)
+                    self.assertEqual((self.read("dep"), self.read("bind")),
+                                     (value, value))
+                    self.assertIn("no work to do", self.run_shuriken(*flags))
 
     def wait_for(self, proc, condition):
         deadline = time.time() + 10

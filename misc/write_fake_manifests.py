@@ -20,7 +20,7 @@ import random
 import sys
 from typing import Generator, Optional, Tuple, List, Set
 
-import ninja_syntax
+import shuriken_syntax
 
 
 def paretoint(avg: float, alpha: float) -> int:
@@ -93,8 +93,8 @@ class Target(object):
     def __init__(self, gen: GenRandom, kind: int) -> None:
         self.name = gen.target_name()
         self.dir_path = gen.path()
-        self.ninja_file_path = os.path.join(
-            'obj', self.dir_path, self.name + '.ninja')
+        self.shuriken_file_path = os.path.join(
+            'obj', self.dir_path, self.name + '.shuriken')
         self.src_obj_pairs = gen.src_obj_pairs(self.dir_path, self.name)
         if kind == LIB:
             self.output = os.path.join('lib' + self.name + '.a')
@@ -106,31 +106,31 @@ class Target(object):
         self.has_compile_depends = random.random() < 0.4
 
 
-def write_target_ninja(ninja: ninja_syntax.Writer, target: Target, src_dir: str) -> None:
+def write_target_shuriken(shuriken: shuriken_syntax.Writer, target: Target, src_dir: str) -> None:
     compile_depends = None
     if target.has_compile_depends:
       compile_depends = os.path.join(
           'obj', target.dir_path, target.name + '.stamp')
-      ninja.build(compile_depends, 'stamp', target.src_obj_pairs[0][0])
-      ninja.newline()
+      shuriken.build(compile_depends, 'stamp', target.src_obj_pairs[0][0])
+      shuriken.newline()
 
-    ninja.variable('defines', target.defines)
-    ninja.variable('includes', '-I' + src_dir)
-    ninja.variable('cflags', ['-Wall', '-fno-rtti', '-fno-exceptions'])
-    ninja.newline()
+    shuriken.variable('defines', target.defines)
+    shuriken.variable('includes', '-I' + src_dir)
+    shuriken.variable('cflags', ['-Wall', '-fno-rtti', '-fno-exceptions'])
+    shuriken.newline()
 
     for src, obj in target.src_obj_pairs:
-        ninja.build(obj, 'cxx', src, implicit=compile_depends)
-    ninja.newline()
+        shuriken.build(obj, 'cxx', src, implicit=compile_depends)
+    shuriken.newline()
 
     deps = [dep.output for dep in target.deps]
     libs = [dep.output for dep in target.deps if dep.kind == LIB]
     if target.kind == EXE:
-        ninja.variable('libs', libs)
+        shuriken.variable('libs', libs)
         if sys.platform == "darwin":
-            ninja.variable('ldflags', '-Wl,-pie')
+            shuriken.variable('ldflags', '-Wl,-pie')
     link = { LIB: 'alink', EXE: 'link'}[target.kind]
-    ninja.build(target.output, link, [obj for _, obj in target.src_obj_pairs],
+    shuriken.build(target.output, link, [obj for _, obj in target.src_obj_pairs],
                 implicit=deps)
 
 
@@ -175,52 +175,52 @@ def write_sources(target: Target, root_dir: str) -> None:
                 f.write('int main(int argc, char **argv) {}\n')
                 need_main = False
 
-def write_master_ninja(master_ninja: ninja_syntax.Writer, targets: List[Target]) -> None:
-    """Writes master build.ninja file, referencing all given subninjas."""
-    master_ninja.variable('cxx', 'c++')
-    master_ninja.variable('ld', '$cxx')
+def write_master_shuriken(master_shuriken: shuriken_syntax.Writer, targets: List[Target]) -> None:
+    """Writes master build.shuriken file, referencing all given subshurikens."""
+    master_shuriken.variable('cxx', 'c++')
+    master_shuriken.variable('ld', '$cxx')
     if sys.platform == 'darwin':
-        master_ninja.variable('alink', 'libtool -static')
+        master_shuriken.variable('alink', 'libtool -static')
     else:
-        master_ninja.variable('alink', 'ar rcs')
-    master_ninja.newline()
+        master_shuriken.variable('alink', 'ar rcs')
+    master_shuriken.newline()
 
-    master_ninja.pool('link_pool', depth=4)
-    master_ninja.newline()
+    master_shuriken.pool('link_pool', depth=4)
+    master_shuriken.newline()
 
-    master_ninja.rule('cxx', description='CXX $out',
+    master_shuriken.rule('cxx', description='CXX $out',
       command='$cxx -MMD -MF $out.d $defines $includes $cflags -c $in -o $out',
       depfile='$out.d', deps='gcc')
-    master_ninja.rule('alink', description='ARCHIVE $out',
+    master_shuriken.rule('alink', description='ARCHIVE $out',
       command='rm -f $out && $alink -o $out $in')
-    master_ninja.rule('link', description='LINK $out', pool='link_pool',
+    master_shuriken.rule('link', description='LINK $out', pool='link_pool',
       command='$ld $ldflags -o $out $in $libs')
-    master_ninja.rule('stamp', description='STAMP $out', command='touch $out')
-    master_ninja.newline()
+    master_shuriken.rule('stamp', description='STAMP $out', command='touch $out')
+    master_shuriken.newline()
 
     for target in targets:
-        master_ninja.subninja(target.ninja_file_path)
-    master_ninja.newline()
+        master_shuriken.subshuriken(target.shuriken_file_path)
+    master_shuriken.newline()
 
-    master_ninja.comment('Short names for targets.')
+    master_shuriken.comment('Short names for targets.')
     for target in targets:
         if target.name != target.output:
-            master_ninja.build(target.name, 'phony', target.output)
-    master_ninja.newline()
+            master_shuriken.build(target.name, 'phony', target.output)
+    master_shuriken.newline()
 
-    master_ninja.build('all', 'phony', [target.output for target in targets])
-    master_ninja.default('all')
+    master_shuriken.build('all', 'phony', [target.output for target in targets])
+    master_shuriken.default('all')
 
 
 @contextlib.contextmanager
-def FileWriter(path: str) -> Generator[ninja_syntax.Writer, None, None]:
-    """Context manager for a ninja_syntax object writing to a file."""
+def FileWriter(path: str) -> Generator[shuriken_syntax.Writer, None, None]:
+    """Context manager for a shuriken_syntax object writing to a file."""
     try:
         os.makedirs(os.path.dirname(path))
     except OSError:
         pass
     f = open(path, 'w')
-    yield ninja_syntax.Writer(f)
+    yield shuriken_syntax.Writer(f)
     f.close()
 
 
@@ -258,15 +258,15 @@ def main() -> None:
 
     targets = random_targets(args.targets, src_dir)
     for target in targets:
-        with FileWriter(os.path.join(root_dir, target.ninja_file_path)) as n:
-            write_target_ninja(n, target, src_dir)
+        with FileWriter(os.path.join(root_dir, target.shuriken_file_path)) as n:
+            write_target_shuriken(n, target, src_dir)
 
         if do_write_sources:
             write_sources(target, root_dir)
 
-    with FileWriter(os.path.join(root_dir, 'build.ninja')) as master_ninja:
-        master_ninja.width = 120
-        write_master_ninja(master_ninja, targets)
+    with FileWriter(os.path.join(root_dir, 'build.shuriken')) as master_shuriken:
+        master_shuriken.width = 120
+        write_master_shuriken(master_shuriken, targets)
 
 
 if __name__ == '__main__':

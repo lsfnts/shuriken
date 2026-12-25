@@ -12,9 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_LEXER_H_
-#define NINJA_LEXER_H_
+#ifndef SHURIKEN_LEXER_H_
+#define SHURIKEN_LEXER_H_
 
+#include "simd_bytes.h"
 #include "string_piece.h"
 
 // Windows may #define ERROR.
@@ -87,10 +88,45 @@ struct Lexer {
     return ReadEvalString(value, false, err);
   }
 
+  /// The unread input up to, but excluding, the next '\n'. Empty if there is
+  /// no newline left.
+  StringPiece RestOfLine() const {
+    const char* end = static_cast<const char*>(
+        memchr(ofs_, '\n', input_.str_ + input_.len_ - ofs_));
+    return end ? StringPiece(ofs_, end - ofs_) : StringPiece(ofs_, 0);
+  }
+
+  /// Continue reading at \a pos, which must be inside the current input.
+  void SkipTo(const char* pos) { ofs_ = pos; }
+
+  /// If the rest of the line is exactly \a text, skip it, up to the newline.
+  bool SkipRestOfLine(StringPiece text) {
+    const size_t left = input_.str_ + input_.len_ - ofs_;
+    if (left <= text.len_ || ofs_[text.len_] != '\n' ||
+        !SimdBytes::Get().equal(ofs_, text.str_, text.len_))
+      return false;
+    ofs_ += text.len_;
+    return true;
+  }
+
+  /// If the rest of the line has nothing that ReadVarValue() would need to
+  /// unescape or reject, read all of it including the newline.
+  bool ReadPlainVarValue(StringPiece* value) {
+    const size_t left = input_.str_ + input_.len_ - ofs_;
+    bool special = false;
+    const size_t len = SimdBytes::Get().find_newline(ofs_, left, &special);
+    if (special || len == 0 || len == left)
+      return false;
+    *value = StringPiece(ofs_, len);
+    last_token_ = ofs_ + len;
+    ofs_ = last_token_ + 1;
+    return true;
+  }
+
   /// Construct an error message with context.
   bool Error(const std::string& message, std::string* err);
 
-  /// Parsed 'ninja_required_version' from the manifest.
+  /// Parsed 'shuriken_required_version' from the manifest.
   int manifest_version_major = 0;
   int manifest_version_minor = 0;
 
@@ -106,8 +142,8 @@ private:
   const char* ofs_;
   const char* last_token_;
 
-  /// Holds true if ninja_required_version checked for $^ (newline) escape.
+  /// Holds true if shuriken_required_version checked for $^ (newline) escape.
   bool newline_version_checked_ = false;
 };
 
-#endif // NINJA_LEXER_H_
+#endif // SHURIKEN_LEXER_H_

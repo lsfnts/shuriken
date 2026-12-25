@@ -69,7 +69,7 @@ StatusPrinter::StatusPrinter(const BuildConfig& config)
     printer_.set_smart_terminal(false);
 
   if (config.progress_status_format) {
-    // --status uses Ninja-style variable expansion ($var / ${var}).
+    // --status uses Shuriken-style variable expansion ($var / ${var}).
     // Append a newline because Lexer::ReadVarValue terminates on \n.
     string input = string(config.progress_status_format) + "\n";
     Lexer lexer;
@@ -80,7 +80,9 @@ StatusPrinter::StatusPrinter(const BuildConfig& config)
       Fatal("invalid --status: %s", err.c_str());
     progress_status_format_ = NULL;
   } else {
-    progress_status_format_ = getenv("NINJA_STATUS");
+    progress_status_format_ = getenv("SHURIKEN_STATUS");
+    if (!progress_status_format_)
+      progress_status_format_ = getenv("NINJA_STATUS");
     if (!progress_status_format_)
       progress_status_format_ = "[%f/%t] ";
   }
@@ -257,16 +259,16 @@ void StatusPrinter::BuildEdgeFinished(Edge* edge, int64_t start_time_millis,
     _setmode(_fileno(stdout), _O_BINARY);
 #endif
 
-    // ninja sets stdout and stderr of subprocesses to a pipe, to be able to
+    // shuriken sets stdout and stderr of subprocesses to a pipe, to be able to
     // check if the output is empty. Some compilers, e.g. clang, check
     // isatty(stderr) to decide if they should print colored output.
-    // To make it possible to use colored output with ninja, subprocesses should
+    // To make it possible to use colored output with shuriken, subprocesses should
     // be run with a flag that forces them to always print color escape codes.
-    // To make sure these escape codes don't show up in a file if ninja's output
-    // is piped to a file, ninja strips ansi escape codes again if it's not
+    // To make sure these escape codes don't show up in a file if shuriken's output
+    // is piped to a file, shuriken strips ansi escape codes again if it's not
     // writing to a |smart_terminal_|.
     // (Launching subprocesses in pseudo ttys doesn't work because there are
-    // only a few hundred available on some systems, and ninja can launch
+    // only a few hundred available on some systems, and shuriken can launch
     // thousands of parallel compile commands.)
     if (printer_.supports_color() || output.find('\x1b') == std::string::npos) {
       printer_.PrintOnNewLine(output);
@@ -426,7 +428,7 @@ string StatusPrinter::FormatProgressStatus(const char* progress_status_format,
       }
 
       default:
-        Fatal("unknown placeholder '%%%c' in $NINJA_STATUS", *s);
+        Fatal("unknown placeholder '%%%c' in $SHURIKEN_STATUS", *s);
         return "";
       }
     } else {
@@ -532,7 +534,7 @@ void StatusPrinter::PrintStatus(const Edge* edge, int64_t time_millis) {
     // For `--status`, the description is only shown if the user includes
     // `$description` in the format string. In verbose mode (or when the
     // description is empty) `$description` resolves to the command, matching
-    // the NINJA_STATUS / default behaviour.
+    // the SHURIKEN_STATUS / default behaviour.
     StatusFormatEnv env(this, description);
     to_print = status_eval_->Evaluate(&env);
   } else {

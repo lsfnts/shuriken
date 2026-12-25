@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_GRAPHVIZ_H_
-#define NINJA_GRAPHVIZ_H_
+#ifndef SHURIKEN_GRAPHVIZ_H_
+#define SHURIKEN_GRAPHVIZ_H_
 
 #include <set>
 
@@ -38,4 +38,4 @@ struct GraphViz {
   EdgeSet visited_edges_;
 };
 
-#endif  // NINJA_GRAPHVIZ_H_
+#endif  // SHURIKEN_GRAPHVIZ_H_

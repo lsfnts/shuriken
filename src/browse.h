@@ -12,17 +12,17 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_BROWSE_H_
-#define NINJA_BROWSE_H_
+#ifndef SHURIKEN_BROWSE_H_
+#define SHURIKEN_BROWSE_H_
 
 struct State;
 
 /// Run in "browse" mode, which execs a Python webserver.
-/// \a ninja_command is the command used to invoke ninja.
+/// \a shuriken_command is the command used to invoke shuriken.
 /// \a args are the number of arguments to be passed to the Python script.
 /// \a argv are arguments to be passed to the Python script.
 /// This function does not return if it runs successfully.
-void RunBrowsePython(State* state, const char* ninja_command,
+void RunBrowsePython(State* state, const char* shuriken_command,
                      const char* input_file, int argc, char* argv[]);
 
-#endif  // NINJA_BROWSE_H_
+#endif  // SHURIKEN_BROWSE_H_

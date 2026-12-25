@@ -40,7 +40,7 @@ jobs:
       - name: Python tests
         working-directory: build
         run: |
-          ../misc/ninja_syntax_test.py
+          ../misc/shuriken_syntax_test.py
           ../misc/output_test.py
           ../misc/jobserver_test.py
 

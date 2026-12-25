@@ -28,6 +28,7 @@ typedef unsigned __int32 uint32_t;
 
 #include "graph.h"
 #include "metrics.h"
+#include "simd_bytes.h"
 #include "state.h"
 #include "util.h"
 
@@ -35,8 +36,21 @@ using namespace std;
 
 // The version is stored as 4 bytes after the signature and also serves as a
 // byte order mark. Signature and version combined are 16 bytes long.
-static const char kFileSignature[] = "# ninjadeps\n";
-static const size_t kFileSignatureSize = sizeof(kFileSignature) - 1u;
+static const char kFileSignature[] = "# shurikendeps\n";
+static const char kNinjaFileSignature[] = "# ninjadeps\n";
+
+/// Reads one of the signatures from the start of \a f.
+static bool ReadSignature(FILE* f) {
+  for (StringPiece signature :
+       { StringPiece(kFileSignature), StringPiece(kNinjaFileSignature) }) {
+    char buf[sizeof(kFileSignature)];
+    rewind(f);
+    if (fread(buf, signature.len_, 1, f) == 1 &&
+        !memcmp(buf, signature.str_, signature.len_))
+      return true;
+  }
+  return false;
+}
 
 static const int32_t kCurrentVersion = 4;
 
@@ -136,10 +150,10 @@ bool DepsLog::RecordDeps(Node* node, TimeStamp mtime, int node_count,
     return false;
 
   // Update in-memory representation.
-  Deps* deps = new Deps(mtime, node_count);
-  for (int i = 0; i < node_count; ++i)
-    deps->nodes[i] = nodes[i];
-  UpdateDeps(node->id(), deps);
+  node_lists_.emplace_back(new Node*[node_count]);
+  std::copy(nodes, nodes + node_count, node_lists_.back().get());
+  UpdateDeps(node->id(),
+             new Deps(mtime, node_count, node_lists_.back().get()));
 
   return true;
 }
@@ -152,7 +166,7 @@ void DepsLog::Close() {
 }
 
 LoadStatus DepsLog::Load(const string& path, State* state, string* err) {
-  METRIC_RECORD(".ninja_deps load");
+  METRIC_RECORD(".shuriken_deps load");
   FILE* f = fopen(path.c_str(), "rb");
   if (!f) {
     if (errno == ENOENT)
@@ -160,42 +174,13 @@ LoadStatus DepsLog::Load(const string& path, State* state, string* err) {
     *err = strerror(errno);
     return LOAD_ERROR;
   }
+  setvbuf(f, NULL, _IOFBF, 1 << 20);
 
-  // Shuriken: bulk-read the entire .ninja_deps file in one pass instead of
-  // issuing two fread() calls per record (100k+ syscalls on large graphs).
-  if (fseek(f, 0, SEEK_END) != 0) {
-    *err = strerror(errno);
-    fclose(f);
-    return LOAD_ERROR;
-  }
-  long file_len = ftell(f);
-  if (file_len < 0) {
-    *err = strerror(errno);
-    fclose(f);
-    return LOAD_ERROR;
-  }
-  if (fseek(f, 0, SEEK_SET) != 0) {
-    *err = strerror(errno);
-    fclose(f);
-    return LOAD_ERROR;
-  }
-
-  std::string file_buf(static_cast<size_t>(file_len), '\0');
-  if (file_len > 0 && fread(file_buf.data(), 1, file_buf.size(), f) != file_buf.size()) {
-    *err = strerror(ferror(f) ? ferror(f) : errno);
-    fclose(f);
-    return LOAD_ERROR;
-  }
-
-  bool valid_header =
-      file_buf.size() >= kFileSignatureSize + 4 &&
-      memcmp(file_buf.data(), kFileSignature, kFileSignatureSize) == 0;
+  bool valid_header = ReadSignature(f);
 
   int32_t version = 0;
-  if (valid_header) {
-    memcpy(&version, file_buf.data() + kFileSignatureSize, 4);
-  }
-  bool valid_version = valid_header && version == kCurrentVersion;
+  bool valid_version = valid_header && fread(&version, 4, 1, f) == 1 &&
+                       version == kCurrentVersion;
 
   if (!valid_header || !valid_version) {
     if (version == 1)
@@ -207,10 +192,33 @@ LoadStatus DepsLog::Load(const string& path, State* state, string* err) {
     return LOAD_SUCCESS;
   }
 
-  size_t pos = kFileSignatureSize + 4;
-  const size_t total_len = file_buf.size();
-  const char* base = file_buf.data();
-  long offset = static_cast<long>(pos);
+  // Read all records in one pass instead of issuing two fread() calls for each
+  // (100k+ on large graphs). They start at a multiple of 4 bytes in this buffer,
+  // unlike in the file, where that depends on the signature.
+  const long records_start = ftell(f);
+  long file_len = -1;
+  if (records_start >= 0 && fseek(f, 0, SEEK_END) == 0)
+    file_len = ftell(f);
+  if (file_len < records_start || fseek(f, records_start, SEEK_SET) != 0) {
+    *err = strerror(errno);
+    fclose(f);
+    return LOAD_ERROR;
+  }
+  const size_t total_len = static_cast<size_t>(file_len - records_start);
+  std::unique_ptr<uint32_t[]> records(new uint32_t[total_len / 4 + 1]);
+  const char* base = reinterpret_cast<const char*>(records.get());
+  if (total_len > 0 && fread(records.get(), 1, total_len, f) != total_len) {
+    *err = ferror(f) ? strerror(errno) : "deps log changed while reading it";
+    fclose(f);
+    return LOAD_ERROR;
+  }
+
+  size_t pos = 0;
+  long offset = records_start;
+  // Every dependency takes 4 bytes in the file, so this has room for them all.
+  // The memory is only touched as far as it's used.
+  node_lists_.emplace_back(new Node*[total_len / 4]);
+  Node** next_nodes = node_lists_.back().get();
   bool read_failed = false;
   int unique_dep_record_count = 0;
   int total_dep_record_count = 0;
@@ -247,42 +255,46 @@ LoadStatus DepsLog::Load(const string& path, State* state, string* err) {
         break;
       }
       TimeStamp mtime = (TimeStamp)(((uint64_t)mtime_hi << 32) | (uint64_t)mtime_lo);
-      const char* dep_ids_raw = rec + 12;
       int deps_count = (size / 4) - 3;
 
-      for (int i = 0; i < deps_count; ++i) {
-        int node_id = 0;
-        memcpy(&node_id, dep_ids_raw + i * 4, 4);
-        if (node_id < 0 || node_id >= (int)nodes_.size() || !nodes_[node_id]) {
-          read_failed = true;
-          break;
-        }
-      }
-      if (read_failed)
+      // nodes_ never holds a null pointer.
+      Node* const* const nodes = nodes_.data();
+      // Negative ids are larger than any valid one when seen as unsigned.
+      const uint32_t* ids = reinterpret_cast<const uint32_t*>(rec + 12);
+      if (deps_count > 0 &&
+          SimdBytes::Get().max_u32(ids, deps_count) >= nodes_.size()) {
+        read_failed = true;
         break;
-
-      Deps* deps = new Deps(mtime, deps_count);
-      for (int i = 0; i < deps_count; ++i) {
-        int node_id = 0;
-        memcpy(&node_id, dep_ids_raw + i * 4, 4);
-        deps->nodes[i] = nodes_[node_id];
       }
+      for (int i = 0; i < deps_count; ++i)
+        next_nodes[i] = nodes[ids[i]];
+
+      Deps* deps = new Deps(mtime, deps_count, next_nodes);
+      next_nodes += deps_count;
 
       total_dep_record_count++;
       if (!UpdateDeps(out_id, deps))
         ++unique_dep_record_count;
     } else {
       int path_size = size - 4;
-      if (path_size <= 0) {
+      // Records are padded to 4 bytes, which keeps the next one aligned.
+      if (path_size <= 0 || (size % 4) != 0) {
         read_failed = true;
         break;
       }
+      // There can be up to 3 bytes of padding. Keep at least one byte so an
+      // all-zero (truncated or crafted) record cannot walk path_size below the
+      // start of the record and read out of bounds.
       if (path_size > 1 && rec[path_size - 1] == '\0') --path_size;
       if (path_size > 1 && rec[path_size - 1] == '\0') --path_size;
       if (path_size > 1 && rec[path_size - 1] == '\0') --path_size;
       StringPiece subpath(rec, path_size);
       Node* node = state->GetNode(subpath, 0);
 
+      // Check that the expected index matches the actual index. This can only
+      // happen if two shuriken processes write to the same deps log concurrently.
+      // (This uses unary complement to make the checksum look less like a
+      // dependency record entry.)
       unsigned checksum = 0;
       memcpy(&checksum, rec + size - 4, 4);
       int expected_id = ~checksum;
@@ -353,7 +365,7 @@ Node* DepsLog::GetFirstReverseDepsNode(Node* node) {
 }
 
 bool DepsLog::Recompact(const string& path, string* err) {
-  METRIC_RECORD(".ninja_deps recompact");
+  METRIC_RECORD(".shuriken_deps recompact");
 
   Close();
   string temp_path = path + ".recompact";
@@ -393,6 +405,7 @@ bool DepsLog::Recompact(const string& path, string* err) {
   // All nodes now have ids that refer to new_log, so steal its data.
   deps_.swap(new_log.deps_);
   nodes_.swap(new_log.nodes_);
+  node_lists_.swap(new_log.node_lists_);
 
   return ReplaceContent(path, temp_path, err);
 }
@@ -472,7 +485,8 @@ bool DepsLog::OpenForWriteIfNeeded() {
   fseek(file_, 0, SEEK_END);
 
   if (ftell(file_) == 0) {
-    if (fwrite(kFileSignature, sizeof(kFileSignature) - 1, 1, file_) < 1) {
+    if (fputs(IsNinjaStateFile(file_path_) ? kNinjaFileSignature
+                                           : kFileSignature, file_) < 0) {
       return false;
     }
     if (fwrite(&kCurrentVersion, 4, 1, file_) < 1) {

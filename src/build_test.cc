@@ -2081,7 +2081,7 @@ TEST_F(BuildDryRun, WithDyndep) {
 "build out-copy: cp out\n"
 ));
   fs_.Create("dd-in",
-"ninja_dyndep_version = 1\n"
+"shuriken_dyndep_version = 1\n"
 "build out: dyndep\n"
 );
 
@@ -2138,7 +2138,7 @@ TEST_F(BuildTest, RspFileSuccess)
   ASSERT_EQ(files_created + 3, fs_.files_created_.size());
   ASSERT_EQ(1u, fs_.files_created_.count("out 2.rsp"));
   ASSERT_EQ(1u, fs_.files_created_.count("out 3.rsp"));
-  ASSERT_EQ(1u, fs_.files_created_.count(".ninja_lock"));
+  ASSERT_EQ(1u, fs_.files_created_.count(".shuriken_lock"));
 
   // The RSP files were removed
   ASSERT_EQ(files_removed + 2, fs_.files_removed_.size());
@@ -2175,7 +2175,7 @@ TEST_F(BuildTest, RspFileFailure) {
   // The RSP file and temp file to acquire output mtimes were created
   ASSERT_EQ(files_created + 2, fs_.files_created_.size());
   ASSERT_EQ(1u, fs_.files_created_.count("out.rsp"));
-  ASSERT_EQ(1u, fs_.files_created_.count(".ninja_lock"));
+  ASSERT_EQ(1u, fs_.files_created_.count(".shuriken_lock"));
 
   // The RSP file was NOT removed
   ASSERT_EQ(files_removed, fs_.files_removed_.size());
@@ -2375,7 +2375,7 @@ TEST_F(BuildTest, FailedDepsParse) {
 
 struct BuildWithQueryDepsLogTest : public BuildTest {
   BuildWithQueryDepsLogTest()
-      : BuildTest(&log_), deps_log_file_("ninja_deps") {}
+      : BuildTest(&log_), deps_log_file_("shuriken_deps") {}
 
   ~BuildWithQueryDepsLogTest() {
     log_.Close();
@@ -2661,7 +2661,7 @@ TEST_F(BuildWithQueryDepsLogTest, TwoOutputsDepFileZeroDel) {
 /// each build.
 struct BuildWithDepsLogTest : public BuildTest {
   BuildWithDepsLogTest()
-      : build_log_file_("build_log"), deps_log_file_("ninja_deps") {}
+      : build_log_file_("build_log"), deps_log_file_("shuriken_deps") {}
 
   virtual void SetUp() {
     BuildTest::SetUp();
@@ -3140,7 +3140,7 @@ build C: cp B
 // edge 'cp' is itself a build output produced by rule 'cat', not a
 // pre-existing source file.
 // Note: The graph in this unittest contains an issue in terms of
-// "ninja -t missingdeps"
+// "shuriken -t missingdeps"
 TEST_F(BuildTestExplain, RestatPseudoStaleDepfileGenerated) {
   ASSERT_NO_FATAL_FAILURE(AssertParse(&state_,
                                       R"ninja(
@@ -3187,7 +3187,7 @@ build C: cp B
   EXPECT_EQ("cat in_X > X", command_runner_.commands_ran_[1]);
   EXPECT_EQ(R"cmd(cp B C )cmd", command_runner_.commands_ran_[2].substr(0, 7));
 
-  // check if 'ninja -d explain' is correct for node 'C'
+  // check if 'shuriken -d explain' is correct for node 'C'
   EXPECT_NODE_EXPLANATION("C", ({ /*"B is dirty",*/ "X is dirty" }))
 }
 
@@ -3256,7 +3256,7 @@ rule cp
 
 build B: true A
 
-# cycle with three nodes, only visible with depfile load ('ninja C').
+# cycle with three nodes, only visible with depfile load ('shuriken C').
 build X: cat in_X
 build in_X_Cycle: cat in_X
 build in_X: cat X
@@ -3666,9 +3666,9 @@ TEST_F(BuildWithDepsLogTest, RestatMissingDepfileDepslog) {
   fs_.Tick();
   fs_.Create("header.in", "");
 
-  ScopedFilePath deps2_file_("ninja_deps2");
+  ScopedFilePath deps2_file_("shuriken_deps2");
 
-  // (switch to a new blank deps_log "ninja_deps2")
+  // (switch to a new blank deps_log "shuriken_deps2")
   RebuildTarget("out", manifest, build_log_file_.c_str(), deps2_file_.c_str());
   ASSERT_EQ(2u, command_runner_.commands_ran_.size());
 
@@ -3703,7 +3703,7 @@ TEST_F(BuildTest, WrongOutputInDepfileCausesRebuild) {
   fs_.Create("foo.o.d", "bar.o.d: header.h\n");
 
   ScopedFilePath build_log("build_log");
-  ScopedFilePath deps_file("ninja_deps");
+  ScopedFilePath deps_file("shuriken_deps");
 
   RebuildTarget("foo.o", manifest, build_log.c_str(), deps_file.c_str());
   ASSERT_EQ(1u, command_runner_.commands_ran_.size());
@@ -3754,7 +3754,7 @@ TEST_F(BuildTest, DyndepReadyImplicitConnection) {
 "  dyndep = dd\n"
 ));
   fs_.Create("dd",
-"ninja_dyndep_version = 1\n"
+"shuriken_dyndep_version = 1\n"
 "build out | out.imp: dyndep | tmp.imp\n"
 "build tmp | tmp.imp: dyndep\n"
 );
@@ -3784,7 +3784,7 @@ TEST_F(BuildTest, DyndepReadySyntaxError) {
 
   string err;
   EXPECT_FALSE(builder_.AddTarget("out", &err));
-  EXPECT_EQ("dd:1: expected 'ninja_dyndep_version = ...'\n", err);
+  EXPECT_EQ("dd:1: expected 'shuriken_dyndep_version = ...'\n", err);
 }
 
 TEST_F(BuildTest, DyndepReadyCircular) {
@@ -3798,7 +3798,7 @@ TEST_F(BuildTest, DyndepReadyCircular) {
 "build in: r circ\n"
   ));
   fs_.Create("dd",
-"ninja_dyndep_version = 1\n"
+"shuriken_dyndep_version = 1\n"
 "build out | circ: dyndep\n"
   );
   fs_.Create("out", "");
@@ -3820,7 +3820,7 @@ TEST_F(BuildTest, DyndepBuild) {
 "  dyndep = dd\n"
 ));
   fs_.Create("dd-in",
-"ninja_dyndep_version = 1\n"
+"shuriken_dyndep_version = 1\n"
 "build out: dyndep\n"
 );
 
@@ -3841,7 +3841,7 @@ TEST_F(BuildTest, DyndepBuild) {
   ASSERT_EQ(3u + files_created, fs_.files_created_.size());
   EXPECT_EQ(1u, fs_.files_created_.count("dd"));
   EXPECT_EQ(1u, fs_.files_created_.count("out"));
-  EXPECT_EQ(1u, fs_.files_created_.count(".ninja_lock"));
+  EXPECT_EQ(1u, fs_.files_created_.count(".shuriken_lock"));
 }
 
 TEST_F(BuildTest, DyndepBuildSyntaxError) {
@@ -3865,7 +3865,7 @@ TEST_F(BuildTest, DyndepBuildSyntaxError) {
   EXPECT_EQ("", err);
 
   EXPECT_EQ(builder_.Build(&err), ExitFailure);
-  EXPECT_EQ("dd:1: expected 'ninja_dyndep_version = ...'\n", err);
+  EXPECT_EQ("dd:1: expected 'shuriken_dyndep_version = ...'\n", err);
 }
 
 TEST_F(BuildTest, DyndepBuildUnrelatedOutput) {
@@ -3882,7 +3882,7 @@ TEST_F(BuildTest, DyndepBuildUnrelatedOutput) {
 "  dyndep = dd\n"
   ));
   fs_.Create("dd-in",
-"ninja_dyndep_version = 1\n"
+"shuriken_dyndep_version = 1\n"
 "build out: dyndep\n"
 );
   fs_.Tick();
@@ -3914,7 +3914,7 @@ TEST_F(BuildTest, DyndepBuildDiscoverNewOutput) {
   ));
   fs_.Create("in", "");
   fs_.Create("dd-in",
-"ninja_dyndep_version = 1\n"
+"shuriken_dyndep_version = 1\n"
 "build out | out.imp: dyndep\n"
 );
   fs_.Tick();
@@ -3946,7 +3946,7 @@ TEST_F(BuildTest, DyndepBuildDiscoverNewOutputWithMultipleRules1) {
   ));
   fs_.Create("in", "");
   fs_.Create("dd-in",
-"ninja_dyndep_version = 1\n"
+"shuriken_dyndep_version = 1\n"
 "build out2 | out-twice.imp: dyndep\n"
 );
   fs_.Tick();
@@ -3981,12 +3981,12 @@ TEST_F(BuildTest, DyndepBuildDiscoverNewOutputWithMultipleRules2) {
   fs_.Create("out1", "");
   fs_.Create("out2", "");
   fs_.Create("dd1-in",
-"ninja_dyndep_version = 1\n"
+"shuriken_dyndep_version = 1\n"
 "build out1 | out-twice.imp: dyndep\n"
 );
   fs_.Create("dd2-in", "");
   fs_.Create("dd2",
-"ninja_dyndep_version = 1\n"
+"shuriken_dyndep_version = 1\n"
 "build out2 | out-twice.imp: dyndep\n"
 );
   fs_.Tick();
@@ -4016,7 +4016,7 @@ TEST_F(BuildTest, DyndepBuildDiscoverNewInput) {
 "  dyndep = dd\n"
   ));
   fs_.Create("dd-in",
-"ninja_dyndep_version = 1\n"
+"shuriken_dyndep_version = 1\n"
 "build out: dyndep | in\n"
 );
   fs_.Tick();
@@ -4047,7 +4047,7 @@ TEST_F(BuildTest, DyndepBuildDiscoverNewInputWithValidation) {
 "  dyndep = dd\n"
 ));
   fs_.Create("dd-in",
-"ninja_dyndep_version = 1\n"
+"shuriken_dyndep_version = 1\n"
 "build out: dyndep |@ validation\n"
 );
 
@@ -4076,7 +4076,7 @@ TEST_F(BuildTest, DyndepBuildDiscoverNewInputWithTransitiveValidation) {
 "  dyndep = dd\n"
   ));
   fs_.Create("dd-in",
-"ninja_dyndep_version = 1\n"
+"shuriken_dyndep_version = 1\n"
 "build out: dyndep | in\n"
 );
   fs_.Tick();
@@ -4111,7 +4111,7 @@ TEST_F(BuildTest, DyndepBuildDiscoverImplicitConnection) {
 "  dyndep = dd\n"
 ));
   fs_.Create("dd-in",
-"ninja_dyndep_version = 1\n"
+"shuriken_dyndep_version = 1\n"
 "build out | out.imp: dyndep | tmp.imp\n"
 "build tmp | tmp.imp: dyndep\n"
 );
@@ -4144,7 +4144,7 @@ TEST_F(BuildTest, DyndepBuildDiscoverOutputAndDepfileInput) {
 ));
   fs_.Create("out.d", "out: tmp.imp\n");
   fs_.Create("dd-in",
-"ninja_dyndep_version = 1\n"
+"shuriken_dyndep_version = 1\n"
 "build tmp | tmp.imp: dyndep\n"
 );
 
@@ -4184,7 +4184,7 @@ TEST_F(BuildTest, DyndepBuildDiscoverNowWantEdge) {
   fs_.Create("tmp", "");
   fs_.Create("out", "");
   fs_.Create("dd-in",
-"ninja_dyndep_version = 1\n"
+"shuriken_dyndep_version = 1\n"
 "build out: dyndep\n"
 "build tmp | tmp.imp: dyndep\n"
 );
@@ -4215,7 +4215,7 @@ TEST_F(BuildTest, DyndepBuildDiscoverNowWantEdgeAndDependent) {
   fs_.Create("tmp", "");
   fs_.Create("out", "");
   fs_.Create("dd-in",
-"ninja_dyndep_version = 1\n"
+"shuriken_dyndep_version = 1\n"
 "build tmp | tmp.imp: dyndep\n"
 );
 
@@ -4247,7 +4247,7 @@ TEST_F(BuildTest, DyndepBuildDiscoverCircular) {
   ));
   fs_.Create("out.d", "out: inimp\n");
   fs_.Create("dd-in",
-"ninja_dyndep_version = 1\n"
+"shuriken_dyndep_version = 1\n"
 "build out | circ: dyndep\n"
 "build in: dyndep | circ\n"
   );
@@ -4280,7 +4280,7 @@ TEST_F(BuildWithLogTest, DyndepBuildDiscoverRestat) {
   fs_.Create("out1", "");
   fs_.Create("out2", "");
   fs_.Create("dd-in",
-"ninja_dyndep_version = 1\n"
+"shuriken_dyndep_version = 1\n"
 "build out1: dyndep\n"
 "  restat = 1\n"
 );
@@ -4330,7 +4330,7 @@ TEST_F(BuildTest, DyndepBuildDiscoverScheduledEdge) {
 "  dyndep = zdd\n"
 ));
   fs_.Create("zdd-in",
-"ninja_dyndep_version = 1\n"
+"shuriken_dyndep_version = 1\n"
 "build out2: dyndep | out1.imp\n"
 );
 
@@ -4381,12 +4381,12 @@ TEST_F(BuildTest, DyndepTwoLevelDirect) {
   fs_.Create("out2", "");
   fs_.Create("out2.imp", "");
   fs_.Create("dd1-in",
-"ninja_dyndep_version = 1\n"
+"shuriken_dyndep_version = 1\n"
 "build out1: dyndep\n"
 );
   fs_.Create("dd2-in", "");
   fs_.Create("dd2",
-"ninja_dyndep_version = 1\n"
+"shuriken_dyndep_version = 1\n"
 "build out2 | out2.imp: dyndep | out1.imp\n"
 );
 
@@ -4429,12 +4429,12 @@ TEST_F(BuildTest, DyndepTwoLevelIndirect) {
   fs_.Create("out2", "");
   fs_.Create("out2.imp", "");
   fs_.Create("dd1-in",
-"ninja_dyndep_version = 1\n"
+"shuriken_dyndep_version = 1\n"
 "build out1 | out1.imp: dyndep\n"
 );
   fs_.Create("dd2-in", "");
   fs_.Create("dd2",
-"ninja_dyndep_version = 1\n"
+"shuriken_dyndep_version = 1\n"
 "build out2 | out2.imp: dyndep | out1.imp\n"
 );
 
@@ -4471,12 +4471,12 @@ TEST_F(BuildTest, DyndepTwoLevelDiscoveredReady) {
 "  dyndep = dd1\n"
   ));
   fs_.Create("dd1-in",
-"ninja_dyndep_version = 1\n"
+"shuriken_dyndep_version = 1\n"
 "build out: dyndep | tmp\n"
 );
   fs_.Create("dd0-in", "");
   fs_.Create("dd0",
-"ninja_dyndep_version = 1\n"
+"shuriken_dyndep_version = 1\n"
 "build tmp: dyndep | in\n"
 );
   fs_.Tick();
@@ -4512,11 +4512,11 @@ TEST_F(BuildTest, DyndepTwoLevelDiscoveredDirty) {
 "  dyndep = dd1\n"
   ));
   fs_.Create("dd1-in",
-"ninja_dyndep_version = 1\n"
+"shuriken_dyndep_version = 1\n"
 "build out: dyndep | tmp\n"
 );
   fs_.Create("dd0-in",
-"ninja_dyndep_version = 1\n"
+"shuriken_dyndep_version = 1\n"
 "build tmp: dyndep | in\n"
 );
   fs_.Tick();
@@ -4555,11 +4555,11 @@ TEST_F(BuildTest, DyndepBuildMultiple) {
   ));
   fs_.Create("in", "");
   fs_.Create("dd3-in",
-"ninja_dyndep_version = 1\n"
+"shuriken_dyndep_version = 1\n"
 "build out3: dyndep | out2\n"
 );
   fs_.Create("dd2-in",
-"ninja_dyndep_version = 1\n"
+"shuriken_dyndep_version = 1\n"
 "build out2: dyndep | out1\n"
 );
 
@@ -4680,7 +4680,7 @@ TEST_F(BuildTest, ValidationDependsOnOutput) {
 }
 
 // Note: The graph in this unittest contains an issue
-// in terms of "ninja -t missingdeps"
+// in terms of "shuriken -t missingdeps"
 TEST_F(BuildWithDepsLogTest, ValidationThroughDepfile) {
   const char* manifest =
       "build out: cat in |@ validate\n"

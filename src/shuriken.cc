@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include <algorithm>
 #include <cstdlib>
@@ -43,6 +44,7 @@
 #include "debug_flags.h"
 #include "deps_log.h"
 #include "disk_interface.h"
+#include "env_dep.h"
 #include "exit_status.h"
 #include "graph.h"
 #include "graphviz.h"
@@ -85,8 +87,8 @@ struct Options {
   /// Directory to change into before running.
   const char* working_dir;
 
-  /// Command used to run Ninja (only used by the browse tool).
-  std::string ninja_command;
+  /// Command used to run Shuriken (only used by the browse tool).
+  std::string shuriken_command;
 
   /// Tool to run rather than building.
   const Tool* tool;
@@ -96,7 +98,7 @@ struct Options {
 };
 
 /// Helper class used to manage the state of jobserver pool and client
-/// handling in a given NinjaMain instance.
+/// handling in a given ShurikenMain instance.
 struct JobserverState {
   JobserverState(const BuildConfig& config, Status* status) {
     SetupPool(config, status);
@@ -114,16 +116,16 @@ struct JobserverState {
   /// On success, return true. On failure, return false, and |*error|
   /// will be empty in the default case (no pool available), or will
   /// contain a small error message if there is an unsupported pool
-  /// available (in which case Ninja should not try to setup its own).
+  /// available (in which case Shuriken should not try to setup its own).
   bool HasExternalJobserverPool(std::string* error);
 
-  /// Return true if Ninja should setup its own jobserver pool.
+  /// Return true if Shuriken should setup its own jobserver pool.
   /// On exit |*reason| may contain a small description justifying
   /// the result. This is intended to be printed as a debugging
   /// message in verbose mode.
   bool ShouldSetupPool(const BuildConfig& config, std::string* reason);
 
-  /// Return true if Ninja should setup its jobserver client.
+  /// Return true if Shuriken should setup its jobserver client.
   /// On exit, |*reason| may contain a small description justifying
   /// the result. This is intended to be printed as a debugging
   /// message in verbose mode.
@@ -143,10 +145,10 @@ struct JobserverState {
   std::unique_ptr<Jobserver::Client> client_;
 };
 
-/// The Ninja main() loads up a series of data structures; various tools need
+/// The Shuriken main() loads up a series of data structures; various tools need
 /// to poke into these, so store them as fields on an object.
-struct NinjaMain : public BuildLogUser {
-  explicit NinjaMain(const BuildConfig& config) :
+struct ShurikenMain : public BuildLogUser {
+  explicit ShurikenMain(const BuildConfig& config) :
       config_(config), start_time_millis_(GetTimeMillis()) {}
 
   /// Build configuration set from flags (e.g. parallelism).
@@ -165,7 +167,7 @@ struct NinjaMain : public BuildLogUser {
   DepsLog deps_log_;
 
   /// The type of functions that are the entry points to tools (subcommands).
-  typedef int (NinjaMain::*ToolFunc)(const Options*, int, char**);
+  typedef int (ShurikenMain::*ToolFunc)(const Options*, int, char**);
 
   /// Get the Node for a given command-line path, handling features like
   /// spell correction.
@@ -231,7 +233,8 @@ struct NinjaMain : public BuildLogUser {
   string FindChangedSource() const {
     for (const auto& path_node : state_.paths_) {
       const Node* node = path_node.second;
-      if (node->in_edge() || !node->status_known())
+      // The environment of this process doesn't change.
+      if (node->in_edge() || !node->status_known() || IsEnvDep(node->path()))
         continue;
       string err;
       TimeStamp mtime = disk_interface_.Stat(node->path(), &err);
@@ -281,7 +284,7 @@ struct Tool {
     /// the current working directory (as early as possible).
     RUN_AFTER_FLAGS,
 
-    /// Run after loading build.ninja.
+    /// Run after loading build.shuriken.
     RUN_AFTER_LOAD,
 
     /// Run after loading the build/deps logs.
@@ -289,7 +292,7 @@ struct Tool {
   } when;
 
   /// Implementation of the tool.
-  NinjaMain::ToolFunc func;
+  ShurikenMain::ToolFunc func;
 };
 
 /// Print usage information.
@@ -303,11 +306,12 @@ void Usage(const BuildConfig& config) {
 "  --version      print shuriken version (\"%s\")\n"
 "  -v, --verbose  show all command lines while building\n"
 "  --quiet        don't show progress status, just command output\n"
-"  --status FMT   progress status format using $vars\n"
+"  --status FMT   progress status format using Shuriken-style $vars\n"
 "                 (e.g. --status '[$finished/$total] ')\n"
 "\n"
 "  -C DIR   change to DIR before doing anything else\n"
-"  -f FILE  specify input build file [default=build.ninja]\n"
+"  -f FILE  specify input build file [default=build.shuriken,\n"
+"           or build.ninja if there is none]\n"
 "\n"
 "  -j N     run N jobs in parallel (0 means infinity) [default=%d on this system]\n"
 "  -k N     keep going until N jobs fail (0 means infinity) [default=1]\n"
@@ -336,7 +340,7 @@ void Usage(const BuildConfig& config) {
 "  --watch              daemon-free resident watch mode (rebuild on file edits)\n"
 "  --watch-debounce MS  debounce window for --watch [default=75]\n"
 "  --no-parallel-stat   disable parallel batch pre-statting of target graph\n\n",
-          kNinjaVersion, config.parallelism);
+          kShurikenVersion, config.parallelism);
 }
 
 /// Choose a default value for the -j (parallelism) flag.
@@ -354,7 +358,7 @@ int GuessParallelism() {
 
 /// Rebuild the build manifest, if necessary.
 /// Returns true if the manifest was rebuilt.
-bool NinjaMain::RebuildManifest(const char* input_file, string* err,
+bool ShurikenMain::RebuildManifest(const char* input_file, string* err,
                                 Status* status) {
   string path = input_file;
   if (path.empty()) {
@@ -390,7 +394,7 @@ bool NinjaMain::RebuildManifest(const char* input_file, string* err,
   return true;
 }
 
-void NinjaMain::ParsePreviousElapsedTimes() {
+void ShurikenMain::ParsePreviousElapsedTimes() {
   for (Edge* edge : state_.edges_) {
     for (Node* out : edge->outputs_) {
       BuildLog::LogEntry* log_entry = build_log_.LookupByOutput(out->path());
@@ -403,7 +407,7 @@ void NinjaMain::ParsePreviousElapsedTimes() {
   }
 }
 
-Node* NinjaMain::CollectTarget(const char* cpath, string* err) {
+Node* ShurikenMain::CollectTarget(const char* cpath, string* err) {
   string path = cpath;
   if (path.empty()) {
     *err = "empty path";
@@ -455,9 +459,9 @@ Node* NinjaMain::CollectTarget(const char* cpath, string* err) {
     *err =
         "unknown target '" + Node::PathDecanonicalized(path, slash_bits) + "'";
     if (path == "clean") {
-      *err += ", did you mean 'ninja -t clean'?";
+      *err += ", did you mean 'shuriken -t clean'?";
     } else if (path == "help") {
-      *err += ", did you mean 'ninja -h'?";
+      *err += ", did you mean 'shuriken -h'?";
     } else {
       Node* suggestion = state_.SpellcheckNode(path);
       if (suggestion) {
@@ -468,7 +472,7 @@ Node* NinjaMain::CollectTarget(const char* cpath, string* err) {
   }
 }
 
-bool NinjaMain::CollectTargetsFromArgs(int argc, char* argv[],
+bool ShurikenMain::CollectTargetsFromArgs(int argc, char* argv[],
                                        vector<Node*>* targets, string* err) {
   if (argc == 0) {
     *targets = state_.DefaultNodes(err);
@@ -484,7 +488,7 @@ bool NinjaMain::CollectTargetsFromArgs(int argc, char* argv[],
   return true;
 }
 
-int NinjaMain::ToolGraph(const Options* options, int argc, char* argv[]) {
+int ShurikenMain::ToolGraph(const Options* options, int argc, char* argv[]) {
   vector<Node*> nodes;
   string err;
   if (!CollectTargetsFromArgs(argc, argv, &nodes, &err)) {
@@ -501,7 +505,7 @@ int NinjaMain::ToolGraph(const Options* options, int argc, char* argv[]) {
   return 0;
 }
 
-int NinjaMain::ToolQuery(const Options* options, int argc, char* argv[]) {
+int ShurikenMain::ToolQuery(const Options* options, int argc, char* argv[]) {
   if (argc == 0) {
     Error("expected a target to query");
     return 1;
@@ -564,22 +568,22 @@ int NinjaMain::ToolQuery(const Options* options, int argc, char* argv[]) {
   return 0;
 }
 
-#if defined(NINJA_HAVE_BROWSE)
-int NinjaMain::ToolBrowse(const Options* options, int argc, char* argv[]) {
-  RunBrowsePython(&state_, options->ninja_command.c_str(), options->input_file,
+#if defined(SHURIKEN_HAVE_BROWSE)
+int ShurikenMain::ToolBrowse(const Options* options, int argc, char* argv[]) {
+  RunBrowsePython(&state_, options->shuriken_command.c_str(), options->input_file,
                   argc, argv);
   // If we get here, the browse failed.
   return 1;
 }
 #else
-int NinjaMain::ToolBrowse(const Options*, int, char**) {
+int ShurikenMain::ToolBrowse(const Options*, int, char**) {
   Fatal("browse tool not supported on this platform");
   return 1;
 }
 #endif
 
 #if defined(_WIN32)
-int NinjaMain::ToolMSVC(const Options* options, int argc, char* argv[]) {
+int ShurikenMain::ToolMSVC(const Options* options, int argc, char* argv[]) {
   // Reset getopt: push one argument onto the front of argv, reset optind.
   argc++;
   argv--;
@@ -654,7 +658,7 @@ int ToolTargetsList(State* state) {
   return 0;
 }
 
-int NinjaMain::ToolDeps(const Options* options, int argc, char** argv) {
+int ShurikenMain::ToolDeps(const Options* options, int argc, char** argv) {
   vector<Node*> nodes;
   if (argc == 0) {
     for (vector<Node*>::const_iterator ni = deps_log_.nodes().begin();
@@ -694,7 +698,7 @@ int NinjaMain::ToolDeps(const Options* options, int argc, char** argv) {
   return 0;
 }
 
-int NinjaMain::ToolMissingDeps(const Options* options, int argc, char** argv) {
+int ShurikenMain::ToolMissingDeps(const Options* options, int argc, char** argv) {
   vector<Node*> nodes;
   string err;
   if (!CollectTargetsFromArgs(argc, argv, &nodes, &err)) {
@@ -714,7 +718,7 @@ int NinjaMain::ToolMissingDeps(const Options* options, int argc, char** argv) {
   return 0;
 }
 
-int NinjaMain::ToolTargets(const Options* options, int argc, char* argv[]) {
+int ShurikenMain::ToolTargets(const Options* options, int argc, char* argv[]) {
   int depth = 1;
   if (argc >= 1) {
     string mode = argv[0];
@@ -754,7 +758,7 @@ int NinjaMain::ToolTargets(const Options* options, int argc, char* argv[]) {
   }
 }
 
-int NinjaMain::ToolRules(const Options* options, int argc, char* argv[]) {
+int ShurikenMain::ToolRules(const Options* options, int argc, char* argv[]) {
   // Parse options.
 
   // The rules tool uses getopt, and expects argv[0] to contain the name of
@@ -773,7 +777,7 @@ int NinjaMain::ToolRules(const Options* options, int argc, char* argv[]) {
       break;
     case 'h':
     default:
-      printf("usage: ninja -t rules [options]\n"
+      printf("usage: shuriken -t rules [options]\n"
              "\n"
              "options:\n"
              "  -d     also print the description of the rule\n"
@@ -803,9 +807,9 @@ int NinjaMain::ToolRules(const Options* options, int argc, char* argv[]) {
 }
 
 #ifdef _WIN32
-int NinjaMain::ToolWinCodePage(const Options* options, int argc, char* argv[]) {
+int ShurikenMain::ToolWinCodePage(const Options* options, int argc, char* argv[]) {
   if (argc != 0) {
-    printf("usage: ninja -t wincodepage\n");
+    printf("usage: shuriken -t wincodepage\n");
     return 1;
   }
   printf("Build file encoding: %s\n", GetACP() == CP_UTF8? "UTF-8" : "ANSI");
@@ -830,7 +834,7 @@ void PrintCommands(Edge* edge, EdgeSet* seen, PrintCommandMode mode) {
     puts(edge->EvaluateCommand().c_str());
 }
 
-int NinjaMain::ToolCommands(const Options* options, int argc, char* argv[]) {
+int ShurikenMain::ToolCommands(const Options* options, int argc, char* argv[]) {
   // The commands tool uses getopt, and expects argv[0] to contain the name of
   // the tool, i.e. "commands".
   ++argc;
@@ -847,7 +851,7 @@ int NinjaMain::ToolCommands(const Options* options, int argc, char* argv[]) {
       break;
     case 'h':
     default:
-      printf("usage: ninja -t commands [options] [targets]\n"
+      printf("usage: shuriken -t commands [options] [targets]\n"
 "\n"
 "options:\n"
 "  -s     only print the final command to build [target], not the whole chain\n"
@@ -872,7 +876,7 @@ int NinjaMain::ToolCommands(const Options* options, int argc, char* argv[]) {
   return 0;
 }
 
-int NinjaMain::ToolInputs(const Options* options, int argc, char* argv[]) {
+int ShurikenMain::ToolInputs(const Options* options, int argc, char* argv[]) {
   // The inputs tool uses getopt, and expects argv[0] to contain the name of
   // the tool, i.e. "inputs".
   argc++;
@@ -951,7 +955,7 @@ int NinjaMain::ToolInputs(const Options* options, int argc, char* argv[]) {
   return 0;
 }
 
-int NinjaMain::ToolMultiInputs(const Options* options, int argc, char* argv[]) {
+int ShurikenMain::ToolMultiInputs(const Options* options, int argc, char* argv[]) {
   // The inputs tool uses getopt, and expects argv[0] to contain the name of
   // the tool, i.e. "inputs".
   argc++;
@@ -1019,7 +1023,7 @@ int NinjaMain::ToolMultiInputs(const Options* options, int argc, char* argv[]) {
   return 0;
 }
 
-int NinjaMain::ToolClean(const Options* options, int argc, char* argv[]) {
+int ShurikenMain::ToolClean(const Options* options, int argc, char* argv[]) {
   // The clean tool uses getopt, and expects argv[0] to contain the name of
   // the tool, i.e. "clean".
   argc++;
@@ -1040,10 +1044,10 @@ int NinjaMain::ToolClean(const Options* options, int argc, char* argv[]) {
       break;
     case 'h':
     default:
-      printf("usage: ninja -t clean [options] [targets]\n"
+      printf("usage: shuriken -t clean [options] [targets]\n"
 "\n"
 "options:\n"
-"  -g     also clean files marked as ninja generator output\n"
+"  -g     also clean files marked as shuriken generator output\n"
 "  -r     interpret targets as a list of rules to clean instead\n"
              );
     return 1;
@@ -1068,7 +1072,7 @@ int NinjaMain::ToolClean(const Options* options, int argc, char* argv[]) {
   }
 }
 
-int NinjaMain::ToolCleanDead(const Options* options, int argc, char* argv[]) {
+int ShurikenMain::ToolCleanDead(const Options* options, int argc, char* argv[]) {
   Cleaner cleaner(&state_, config_, &disk_interface_);
   return cleaner.CleanDead(build_log_.entries());
 }
@@ -1146,7 +1150,7 @@ void PrintCompdbObjectsForEdge(std::string const& directory, const Edge* const e
   }
 }
 
-int NinjaMain::ToolCompilationDatabase(const Options* options, int argc,
+int ShurikenMain::ToolCompilationDatabase(const Options* options, int argc,
                                        char* argv[]) {
   // The compdb tool uses getopt, and expects argv[0] to contain the name of
   // the tool, i.e. "compdb".
@@ -1166,7 +1170,7 @@ int NinjaMain::ToolCompilationDatabase(const Options* options, int argc,
       case 'h':
       default:
         printf(
-            "usage: ninja -t compdb [options] [rules]\n"
+            "usage: shuriken -t compdb [options] [rules]\n"
             "\n"
             "options:\n"
             "  -x     expand @rspfile style response file invocations\n"
@@ -1207,7 +1211,7 @@ int NinjaMain::ToolCompilationDatabase(const Options* options, int argc,
   return 0;
 }
 
-int NinjaMain::ToolRecompact(const Options* options, int argc, char* argv[]) {
+int ShurikenMain::ToolRecompact(const Options* options, int argc, char* argv[]) {
   if (!EnsureBuildDirExists())
     return 1;
 
@@ -1218,7 +1222,7 @@ int NinjaMain::ToolRecompact(const Options* options, int argc, char* argv[]) {
   return 0;
 }
 
-int NinjaMain::ToolRestat(const Options* options, int argc, char* argv[]) {
+int ShurikenMain::ToolRestat(const Options* options, int argc, char* argv[]) {
   // The restat tool uses getopt, and expects argv[0] to contain the name of the
   // tool, i.e. "restat"
   argc++;
@@ -1238,14 +1242,14 @@ int NinjaMain::ToolRestat(const Options* options, int argc, char* argv[]) {
       break;
     case 'h':
     default:
-      printf("usage: ninja -t restat [--builddir=DIR] [outputs]\n");
+      printf("usage: shuriken -t restat [--builddir=DIR] [outputs]\n");
       return 1;
     }
   }
   argv += optind;
   argc -= optind;
 
-  string log_path = ".ninja_log";
+  string log_path = config_.ninja_names ? ".ninja_log" : ".shuriken_log";
   if (!build_dir_.empty())
     log_path = build_dir_ + "/" + log_path;
 
@@ -1292,7 +1296,7 @@ struct CompdbTargets {
   static CompdbTargets CreateFromArgs(int argc, char* argv[]) {
     //
     // grammar:
-    //     ninja -t compdb-targets [-hx] target [targets]
+    //     shuriken -t compdb-targets [-hx] target [targets]
     //
     CompdbTargets ret;
 
@@ -1351,14 +1355,14 @@ void PrintCompdb(std::string const& directory, std::vector<Edge*> const& edges,
   puts("\n]");
 }
 
-int NinjaMain::ToolCompilationDatabaseForTargets(const Options* options,
+int ShurikenMain::ToolCompilationDatabaseForTargets(const Options* options,
                                                  int argc, char* argv[]) {
   auto compdb = CompdbTargets::CreateFromArgs(argc, argv);
 
   switch (compdb.action) {
   case CompdbTargets::Action::kDisplayHelpAndExit: {
     printf(
-        "usage: ninja -t compdb [-hx] target [targets]\n"
+        "usage: shuriken -t compdb [-hx] target [targets]\n"
         "\n"
         "options:\n"
         "  -h     display this help message\n"
@@ -1393,7 +1397,7 @@ int NinjaMain::ToolCompilationDatabaseForTargets(const Options* options,
   return 0;
 }
 
-int NinjaMain::ToolUrtle(const Options* options, int argc, char** argv) {
+int ShurikenMain::ToolUrtle(const Options* options, int argc, char** argv) {
   // RLE encoded.
   const char* urtle =
 " 13 ,3;2!2;\n8 ,;<11!;\n5 `'<10!(2`'2!\n11 ,6;, `\\. `\\9 .,c13$ec,.\n6 "
@@ -1419,7 +1423,7 @@ int NinjaMain::ToolUrtle(const Options* options, int argc, char** argv) {
   return 0;
 }
 
-int NinjaMain::ToolAnalyze(const Options* options, int argc, char* argv[]) {
+int ShurikenMain::ToolAnalyze(const Options* options, int argc, char* argv[]) {
   size_t top_n = 15;
   if (argc >= 1) {
     char* end = nullptr;
@@ -1434,7 +1438,7 @@ int NinjaMain::ToolAnalyze(const Options* options, int argc, char* argv[]) {
   return 0;
 }
 
-int NinjaMain::ToolAudit(const Options* options, int argc, char* argv[]) {
+int ShurikenMain::ToolAudit(const Options* options, int argc, char* argv[]) {
   size_t top_n = 15;
   if (argc >= 1) {
     char* end = nullptr;
@@ -1448,7 +1452,7 @@ int NinjaMain::ToolAudit(const Options* options, int argc, char* argv[]) {
   return 0;
 }
 
-int NinjaMain::ToolCache(const Options* options, int argc, char* argv[]) {
+int ShurikenMain::ToolCache(const Options* options, int argc, char* argv[]) {
   std::string cache_dir = config_.cache_dir;
   if (cache_dir.empty()) {
     const char* env_dir = getenv("SHURIKEN_CACHE_DIR");
@@ -1508,9 +1512,9 @@ int NinjaMain::ToolCache(const Options* options, int argc, char* argv[]) {
   }
 }
 
-int NinjaMain::ToolSimd(const Options* options, int argc, char* argv[]) {
+int ShurikenMain::ToolSimd(const Options* options, int argc, char* argv[]) {
   auto mem = shuriken::QuerySystemMemory();
-  printf("Shuriken %s\n", kNinjaVersion);
+  printf("Shuriken %s\n", kShurikenVersion);
   printf("  Active SIMD tier: %s\n", shuriken::simd::ActiveIsaName());
   printf("  Logical CPUs:     %d\n", GetProcessorCount());
   if (mem.valid) {
@@ -1522,59 +1526,59 @@ int NinjaMain::ToolSimd(const Options* options, int argc, char* argv[]) {
 }
 
 /// Find the function to execute for \a tool_name and return it via \a func.
-/// Returns a Tool, or NULL if Ninja should exit.
+/// Returns a Tool, or NULL if Shuriken should exit.
 const Tool* ChooseTool(const string& tool_name) {
   static const Tool kTools[] = {
     { "analyze", "analyze build times, per-rule latency, parallelism, and critical path",
-      Tool::RUN_AFTER_LOGS, &NinjaMain::ToolAnalyze },
+      Tool::RUN_AFTER_LOGS, &ShurikenMain::ToolAnalyze },
     { "audit", "audit build graph for Amdahl ceiling, fan-out bottlenecks, and missing restat",
-      Tool::RUN_AFTER_LOAD, &NinjaMain::ToolAudit },
+      Tool::RUN_AFTER_LOAD, &ShurikenMain::ToolAudit },
     { "browse", "browse dependency graph in a web browser",
-      Tool::RUN_AFTER_LOAD, &NinjaMain::ToolBrowse },
+      Tool::RUN_AFTER_LOAD, &ShurikenMain::ToolBrowse },
     { "cache", "inspect, gc, or clear the Shuriken local action cache",
-      Tool::RUN_AFTER_FLAGS, &NinjaMain::ToolCache },
+      Tool::RUN_AFTER_FLAGS, &ShurikenMain::ToolCache },
 #ifdef _WIN32
     { "msvc", "build helper for MSVC cl.exe (DEPRECATED)",
-      Tool::RUN_AFTER_FLAGS, &NinjaMain::ToolMSVC },
+      Tool::RUN_AFTER_FLAGS, &ShurikenMain::ToolMSVC },
 #endif
     { "clean", "clean built files",
-      Tool::RUN_AFTER_LOAD, &NinjaMain::ToolClean },
+      Tool::RUN_AFTER_LOAD, &ShurikenMain::ToolClean },
     { "commands", "list all commands required to rebuild given targets",
-      Tool::RUN_AFTER_LOAD, &NinjaMain::ToolCommands },
+      Tool::RUN_AFTER_LOAD, &ShurikenMain::ToolCommands },
     { "inputs", "list all inputs required to rebuild given targets",
-      Tool::RUN_AFTER_LOAD, &NinjaMain::ToolInputs},
+      Tool::RUN_AFTER_LOAD, &ShurikenMain::ToolInputs},
     { "multi-inputs", "print one or more sets of inputs required to build targets",
-      Tool::RUN_AFTER_LOAD, &NinjaMain::ToolMultiInputs},
+      Tool::RUN_AFTER_LOAD, &ShurikenMain::ToolMultiInputs},
     { "deps", "show dependencies stored in the deps log",
-      Tool::RUN_AFTER_LOGS, &NinjaMain::ToolDeps },
+      Tool::RUN_AFTER_LOGS, &ShurikenMain::ToolDeps },
     { "missingdeps", "check deps log dependencies on generated files",
-      Tool::RUN_AFTER_LOGS, &NinjaMain::ToolMissingDeps },
+      Tool::RUN_AFTER_LOGS, &ShurikenMain::ToolMissingDeps },
     { "graph", "output graphviz dot file for targets",
-      Tool::RUN_AFTER_LOAD, &NinjaMain::ToolGraph },
+      Tool::RUN_AFTER_LOAD, &ShurikenMain::ToolGraph },
     { "query", "show inputs/outputs for a path",
-      Tool::RUN_AFTER_LOGS, &NinjaMain::ToolQuery },
+      Tool::RUN_AFTER_LOGS, &ShurikenMain::ToolQuery },
     { "targets",  "list targets by their rule or depth in the DAG",
-      Tool::RUN_AFTER_LOAD, &NinjaMain::ToolTargets },
+      Tool::RUN_AFTER_LOAD, &ShurikenMain::ToolTargets },
     { "compdb",  "dump JSON compilation database to stdout",
-      Tool::RUN_AFTER_LOAD, &NinjaMain::ToolCompilationDatabase },
+      Tool::RUN_AFTER_LOAD, &ShurikenMain::ToolCompilationDatabase },
     { "compdb-targets",
       "dump JSON compilation database for a given list of targets to stdout",
-      Tool::RUN_AFTER_LOAD, &NinjaMain::ToolCompilationDatabaseForTargets },
+      Tool::RUN_AFTER_LOAD, &ShurikenMain::ToolCompilationDatabaseForTargets },
     { "recompact",  "recompacts shuriken-internal data structures",
-      Tool::RUN_AFTER_LOAD, &NinjaMain::ToolRecompact },
+      Tool::RUN_AFTER_LOAD, &ShurikenMain::ToolRecompact },
     { "restat",  "restats all outputs in the build log",
-      Tool::RUN_AFTER_FLAGS, &NinjaMain::ToolRestat },
+      Tool::RUN_AFTER_FLAGS, &ShurikenMain::ToolRestat },
     { "rules",  "list all rules",
-      Tool::RUN_AFTER_LOAD, &NinjaMain::ToolRules },
+      Tool::RUN_AFTER_LOAD, &ShurikenMain::ToolRules },
     { "simd", "print active SIMD ISA tier and host system diagnostics",
-      Tool::RUN_AFTER_FLAGS, &NinjaMain::ToolSimd },
+      Tool::RUN_AFTER_FLAGS, &ShurikenMain::ToolSimd },
     { "cleandead",  "clean built files that are no longer produced by the manifest",
-      Tool::RUN_AFTER_LOGS, &NinjaMain::ToolCleanDead },
+      Tool::RUN_AFTER_LOGS, &ShurikenMain::ToolCleanDead },
     { "urtle", NULL,
-      Tool::RUN_AFTER_FLAGS, &NinjaMain::ToolUrtle },
+      Tool::RUN_AFTER_FLAGS, &ShurikenMain::ToolUrtle },
 #ifdef _WIN32
     { "wincodepage", "print the Windows code page used by shuriken",
-      Tool::RUN_AFTER_FLAGS, &NinjaMain::ToolWinCodePage },
+      Tool::RUN_AFTER_FLAGS, &ShurikenMain::ToolWinCodePage },
 #endif
     { NULL, NULL, Tool::RUN_AFTER_FLAGS, NULL }
   };
@@ -1606,14 +1610,14 @@ const Tool* ChooseTool(const string& tool_name) {
   return NULL;  // Not reached.
 }
 
-/// Enable a debugging mode.  Returns false if Ninja should exit instead
+/// Enable a debugging mode.  Returns false if Shuriken should exit instead
 /// of continuing.
 bool DebugEnable(const string& name) {
   if (name == "list") {
     printf("debugging modes:\n"
 "  stats        print operation counts/timing info\n"
 "  explain      explain what caused a command to execute\n"
-"  keepdepfile  don't delete depfiles after they're read by ninja\n"
+"  keepdepfile  don't delete depfiles after they're read by shuriken\n"
 "  keeprsp      don't delete @response files on success\n"
 #ifdef _WIN32
 "  nostatcache  don't batch stat() calls per directory and cache them\n"
@@ -1650,7 +1654,7 @@ bool DebugEnable(const string& name) {
   }
 }
 
-/// Set a warning flag.  Returns false if Ninja should exit instead of
+/// Set a warning flag.  Returns false if Shuriken should exit instead of
 /// continuing.
 bool WarningEnable(const string& name, Options* options) {
   if (name == "list") {
@@ -1685,8 +1689,8 @@ bool WarningEnable(const string& name, Options* options) {
   }
 }
 
-bool NinjaMain::OpenBuildLog(bool recompact_only) {
-  string log_path = ".ninja_log";
+bool ShurikenMain::OpenBuildLog(bool recompact_only) {
+  string log_path = config_.ninja_names ? ".ninja_log" : ".shuriken_log";
   if (!build_dir_.empty())
     log_path = build_dir_ + "/" + log_path;
 
@@ -1724,8 +1728,8 @@ bool NinjaMain::OpenBuildLog(bool recompact_only) {
 
 /// Open the deps log: load it, then open for writing.
 /// @return false on error.
-bool NinjaMain::OpenDepsLog(bool recompact_only) {
-  string path = ".ninja_deps";
+bool ShurikenMain::OpenDepsLog(bool recompact_only) {
+  string path = config_.ninja_names ? ".ninja_deps" : ".shuriken_deps";
   if (!build_dir_.empty())
     path = build_dir_ + "/" + path;
 
@@ -1761,7 +1765,7 @@ bool NinjaMain::OpenDepsLog(bool recompact_only) {
   return true;
 }
 
-void NinjaMain::DumpMetrics() {
+void ShurikenMain::DumpMetrics() {
   g_metrics->Report();
 
   printf("\n");
@@ -1771,7 +1775,7 @@ void NinjaMain::DumpMetrics() {
          count / (double) buckets, count, buckets);
 }
 
-bool NinjaMain::EnsureBuildDirExists() {
+bool ShurikenMain::EnsureBuildDirExists() {
   build_dir_ = state_.bindings_.LookupVariable("builddir");
   if (!build_dir_.empty() && !config_.dry_run) {
     if (!disk_interface_.MakeDirs(build_dir_ + "/.") && errno != EEXIST) {
@@ -1894,7 +1898,7 @@ void JobserverState::SetupClient(const BuildConfig& config, Status* status) {
   }
 }
 
-ExitStatus NinjaMain::RunBuild(int argc, char** argv, Status* status) {
+ExitStatus ShurikenMain::RunBuild(int argc, char** argv, Status* status) {
   std::string err;
   std::vector<Node*> targets;
   if (!CollectTargetsFromArgs(argc, argv, &targets, &err)) {
@@ -1903,6 +1907,14 @@ ExitStatus NinjaMain::RunBuild(int argc, char** argv, Status* status) {
   }
 
   disk_interface_.AllowStatCache(g_experimental_statcache);
+  if (config_.parallel_stat) {
+    METRIC_RECORD("stat prefetch");
+    std::vector<const std::string*> paths;
+    paths.reserve(state_.paths_.size());
+    for (const auto& path_and_node : state_.paths_)
+      paths.push_back(&path_and_node.second->path());
+    disk_interface_.PrefetchStatCache(paths);
+  }
 
   // Setup jobserver pool and client if needed.
   JobserverState jobserver_state(config_, status);
@@ -2015,9 +2027,9 @@ ExitStatus NinjaMain::RunBuild(int argc, char** argv, Status* status) {
 
 /// This handler processes fatal crashes that you can't catch
 /// Test example: C++ exception in a stack-unwind-block
-/// Real-world example: ninja launched a compiler to process a tricky
+/// Real-world example: shuriken launched a compiler to process a tricky
 /// C++ input file. The compiler got itself into a state where it
-/// generated 3 GB of output and caused ninja to crash.
+/// generated 3 GB of output and caused shuriken to crash.
 void TerminateHandler() {
   CreateWin32MiniDump(NULL);
   Fatal("terminate handler called");
@@ -2052,7 +2064,7 @@ class DeferGuessParallelism {
 };
 
 /// Parse argv for command-line options.
-/// Returns an exit code, or -1 if Ninja should continue.
+/// Returns an exit code, or -1 if Shuriken should continue.
 int ReadFlags(int* argc, char*** argv,
               Options* options, BuildConfig* config) {
   DeferGuessParallelism deferGuessParallelism(config);
@@ -2196,7 +2208,7 @@ int ReadFlags(int* argc, char*** argv,
         options->working_dir = optarg;
         break;
       case OPT_VERSION:
-        printf("%s\n", kNinjaVersion);
+        printf("%s\n", kShurikenVersion);
         return 0;
       case OPT_JOBSERVER_POOL:
         config->jobserver_pool = true;
@@ -2258,13 +2270,12 @@ int ReadFlags(int* argc, char*** argv,
 
 NORETURN void real_main(int argc, char** argv) {
   // Use exit() instead of return in this function to avoid potentially
-  // expensive cleanup when destructing NinjaMain.
+  // expensive cleanup when destructing ShurikenMain.
   BuildConfig config;
   Options options = {};
-  options.input_file = "build.ninja";
 
   setvbuf(stdout, NULL, _IOLBF, BUFSIZ);
-  options.ninja_command = argv[0];
+  options.shuriken_command = argv[0];
 
   int exit_code = ReadFlags(&argc, &argv, &options, &config);
   if (exit_code >= 0)
@@ -2273,12 +2284,12 @@ NORETURN void real_main(int argc, char** argv) {
   Status* status = Status::factory(config);
 
 #ifndef _WIN32
-  // Make a relative ninja path (e.g. "build/ninja") absolute before -C changes
-  // the working directory, so the browse tool can still re-invoke ninja. Bare
+  // Make a relative shuriken path (e.g. "build/shuriken") absolute before -C changes
+  // the working directory, so the browse tool can still re-invoke shuriken. Bare
   // names are left alone so they are still looked up in PATH.
-  if (options.working_dir && options.ninja_command[0] != '/' &&
-      options.ninja_command.find('/') != std::string::npos) {
-    options.ninja_command = GetWorkingDirectory() + "/" + options.ninja_command;
+  if (options.working_dir && options.shuriken_command[0] != '/' &&
+      options.shuriken_command.find('/') != std::string::npos) {
+    options.shuriken_command = GetWorkingDirectory() + "/" + options.shuriken_command;
   }
 #endif
 
@@ -2295,17 +2306,26 @@ NORETURN void real_main(int argc, char** argv) {
     }
   }
 
+  if (!options.input_file) {
+    options.input_file = "build.shuriken";
+    // Other tools write `build.ninja`.
+    struct stat st;
+    if (stat("build.shuriken", &st) != 0 && stat("build.ninja", &st) == 0)
+      options.input_file = "build.ninja";
+  }
+  config.ninja_names = string_view(options.input_file).ends_with(".ninja");
+
   if (options.tool && options.tool->when == Tool::RUN_AFTER_FLAGS) {
-    // None of the RUN_AFTER_FLAGS actually use a NinjaMain, but it's needed
+    // None of the RUN_AFTER_FLAGS actually use a ShurikenMain, but it's needed
     // by other tools.
-    NinjaMain ninja(config);
-    exit((ninja.*options.tool->func)(&options, argc, argv));
+    ShurikenMain shuriken(config);
+    exit((shuriken.*options.tool->func)(&options, argc, argv));
   }
 
   // Limit number of rebuilds, to prevent infinite loops.
   const int kCycleLimit = 100;
   for (int cycle = 1; cycle <= kCycleLimit; ++cycle) {
-    NinjaMain ninja(config);
+    ShurikenMain shuriken(config);
 
     std::string graph_cache_path = ".shuriken_graph";
     std::vector<std::string> loaded_manifests;
@@ -2313,15 +2333,15 @@ NORETURN void real_main(int argc, char** argv) {
     string err;
     if (config.graph_cache && cycle == 1) {
       std::string gc_err;
-      if (shuriken::TryLoadGraphSnapshot(graph_cache_path, &ninja.state_,
-                                         &ninja.disk_interface_,
+      if (shuriken::TryLoadGraphSnapshot(graph_cache_path, &shuriken.state_,
+                                         &shuriken.disk_interface_,
                                          &loaded_manifests, &gc_err,
                                          options.input_file)) {
         loaded_from_graph_cache = true;
         if (config.verbosity >= BuildConfig::VERBOSE) {
           status->Info("loaded build graph from %s (%zu nodes, %zu edges)",
-                       graph_cache_path.c_str(), ninja.state_.paths_.size(),
-                       ninja.state_.edges_.size());
+                       graph_cache_path.c_str(), shuriken.state_.paths_.size(),
+                       shuriken.state_.edges_.size());
         }
       }
     }
@@ -2331,7 +2351,7 @@ NORETURN void real_main(int argc, char** argv) {
       if (options.phony_cycle_should_err) {
         parser_opts.phony_cycle_action_ = kPhonyCycleActionError;
       }
-      ManifestParser parser(&ninja.state_, &ninja.disk_interface_, parser_opts);
+      ManifestParser parser(&shuriken.state_, &shuriken.disk_interface_, parser_opts);
       if (config.graph_cache) {
         parser.SetLoadedFilesSink(&loaded_manifests);
       }
@@ -2341,8 +2361,8 @@ NORETURN void real_main(int argc, char** argv) {
       }
       if (config.graph_cache && !config.dry_run && !loaded_manifests.empty()) {
         std::string gc_err;
-        if (!shuriken::SaveGraphSnapshot(graph_cache_path, ninja.state_,
-                                         loaded_manifests, &ninja.disk_interface_,
+        if (!shuriken::SaveGraphSnapshot(graph_cache_path, shuriken.state_,
+                                         loaded_manifests, &shuriken.disk_interface_,
                                          &gc_err) &&
             config.verbosity >= BuildConfig::VERBOSE) {
           status->Warning("saving graph snapshot: %s", gc_err.c_str());
@@ -2351,19 +2371,19 @@ NORETURN void real_main(int argc, char** argv) {
     }
 
     if (options.tool && options.tool->when == Tool::RUN_AFTER_LOAD)
-      exit((ninja.*options.tool->func)(&options, argc, argv));
+      exit((shuriken.*options.tool->func)(&options, argc, argv));
 
-    if (!ninja.EnsureBuildDirExists())
+    if (!shuriken.EnsureBuildDirExists())
       exit(1);
 
-    if (!ninja.OpenBuildLog() || !ninja.OpenDepsLog())
+    if (!shuriken.OpenBuildLog() || !shuriken.OpenDepsLog())
       exit(1);
 
     if (options.tool && options.tool->when == Tool::RUN_AFTER_LOGS)
-      exit((ninja.*options.tool->func)(&options, argc, argv));
+      exit((shuriken.*options.tool->func)(&options, argc, argv));
 
     // Attempt to rebuild the manifest before building anything else
-    if (ninja.RebuildManifest(options.input_file, &err, status)) {
+    if (shuriken.RebuildManifest(options.input_file, &err, status)) {
       // In dry_run mode the regeneration will succeed without changing the
       // manifest forever. Better to return immediately.
       if (config.dry_run)
@@ -2380,28 +2400,28 @@ NORETURN void real_main(int argc, char** argv) {
     // any other value is ignored (thus 0 does not disable the flag if it is
     // used).
     std::string enable_jobserver_pool =
-        ninja.state_.bindings_.LookupVariable("enable_jobserver_pool");
+        shuriken.state_.bindings_.LookupVariable("enable_jobserver_pool");
     if (enable_jobserver_pool == "1") {
-      const_cast<BuildConfig&>(ninja.config_).jobserver_pool = true;
+      const_cast<BuildConfig&>(shuriken.config_).jobserver_pool = true;
     }
 
-    ninja.ParsePreviousElapsedTimes();
+    shuriken.ParsePreviousElapsedTimes();
 
     if (!config.watch_mode) {
-      ExitStatus result = ninja.RunBuild(argc, argv, status);
+      ExitStatus result = shuriken.RunBuild(argc, argv, status);
       if (g_metrics)
-        ninja.DumpMetrics();
+        shuriken.DumpMetrics();
       exit(result);
     }
 
     // Shuriken --watch: build, wait for a change, then start over from the
     // manifest so that edits to it are honored too.
-    ExitStatus result = ninja.RunBuild(argc, argv, status);
+    ExitStatus result = shuriken.RunBuild(argc, argv, status);
     if (g_metrics)
-      ninja.DumpMetrics();
+      shuriken.DumpMetrics();
     if (result == ExitInterrupted)
       exit(result);
-    std::string changed_hint = ninja.FindChangedSource();
+    std::string changed_hint = shuriken.FindChangedSource();
     if (changed_hint.empty()) {
       status->Info("watch: waiting for file changes (last status=%d)...",
                    static_cast<int>(result));

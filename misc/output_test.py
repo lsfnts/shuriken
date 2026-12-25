@@ -18,13 +18,13 @@ from textwrap import dedent
 import typing as T
 
 default_env = dict(os.environ)
-default_env.pop('NINJA_STATUS', None)
+default_env.pop('SHURIKEN_STATUS', None)
 default_env.pop('CLICOLOR_FORCE', None)
 default_env['TERM'] = ''
-NINJA_PATH = os.path.abspath('./shuriken')
+SHURIKEN_PATH = os.path.abspath('./shuriken')
 
 def remove_non_visible_lines(raw_output: bytes) -> str:
-  # When running in a smart terminal, Ninja uses CR (\r) to
+  # When running in a smart terminal, Shuriken uses CR (\r) to
   # return the cursor to the start of the current line, prints
   # something, then uses `\x1b[K` to clear everything until
   # the end of the line.
@@ -59,14 +59,14 @@ def remove_non_visible_lines(raw_output: bytes) -> str:
   return ''.join(final_lines).replace('\r', '')
 
 class BuildDir:
-    def __init__(self, build_ninja: str):
-        self.build_ninja = dedent(build_ninja)
+    def __init__(self, build_shuriken: str):
+        self.build_shuriken = dedent(build_shuriken)
         self.d = None
 
     def __enter__(self):
         self.d = tempfile.TemporaryDirectory()
-        with open(os.path.join(self.d.name, 'build.ninja'), 'w') as f:
-            f.write(self.build_ninja)
+        with open(os.path.join(self.d.name, 'build.shuriken'), 'w') as f:
+            f.write(self.build_shuriken)
             f.flush()
         return self
 
@@ -86,13 +86,13 @@ class BuildDir:
         env: T.Dict[str, str] = default_env,
         print_err_output = True,
     ) -> str:
-        """Run Ninja command, and get filtered output.
+        """Run Shuriken command, and get filtered output.
 
         Args:
-          flags: Extra arguments passed to Ninja.
+          flags: Extra arguments passed to Shuriken.
 
-          pipe: set to True to run Ninja in a non-interactive terminal.
-            If False (the default), this runs Ninja in a pty to simulate
+          pipe: set to True to run Shuriken in a non-interactive terminal.
+            If False (the default), this runs Shuriken in a pty to simulate
             a smart terminal (this feature cannot work on Windows!).
 
           raw_output: set to True to return the raw, unfiltered command
@@ -100,26 +100,26 @@ class BuildDir:
 
           env: Optional environment dictionary to run the command in.
 
-          print_err_output: set to False if the test expects ninja to print
-            something to stderr. (Otherwise, an error message from Ninja
+          print_err_output: set to False if the test expects shuriken to print
+            something to stderr. (Otherwise, an error message from Shuriken
             probably represents a failed test.)
 
         Returns:
           A UTF-8 string corresponding to the output (stdout only) of the
-          Ninja command. By default, partial lines that were overwritten
+          Shuriken command. By default, partial lines that were overwritten
           are removed according to the rules described in the comments
           below.
         """
-        ninja_cmd = '{} {}'.format(NINJA_PATH, flags if flags else '')
+        shuriken_cmd = '{} {}'.format(SHURIKEN_PATH, flags if flags else '')
         try:
             if pipe:
                 output = subprocess.check_output(
-                    [ninja_cmd], shell=True, cwd=self.d.name, env=env)
+                    [shuriken_cmd], shell=True, cwd=self.d.name, env=env)
             elif platform.system() == 'Darwin':
-                output = subprocess.check_output(['script', '-q', '/dev/null', 'bash', '-c', ninja_cmd],
+                output = subprocess.check_output(['script', '-q', '/dev/null', 'bash', '-c', shuriken_cmd],
                                                  cwd=self.d.name, env=env)
             else:
-                output = subprocess.check_output(['script', '-qfec', ninja_cmd, '/dev/null'],
+                output = subprocess.check_output(['script', '-qfec', shuriken_cmd, '/dev/null'],
                                                  cwd=self.d.name, env=env)
         except subprocess.CalledProcessError as err:
             if print_err_output:
@@ -132,16 +132,16 @@ class BuildDir:
         return remove_non_visible_lines(output)
 
 def run(
-    build_ninja: str,
+    build_shuriken: str,
     flags: T.Optional[str] = None,
     pipe: bool = False,
     raw_output: bool = False,
     env: T.Dict[str, str] = default_env,
     print_err_output = True,
 ) -> str:
-    """Run Ninja with a given build plan in a temporary directory.
+    """Run Shuriken with a given build plan in a temporary directory.
     """
-    with BuildDir(build_ninja) as b:
+    with BuildDir(build_shuriken) as b:
         return b.run(flags, pipe, raw_output, env, print_err_output)
 
 @unittest.skipIf(platform.system() == 'Windows', 'These test methods do not work on Windows')
@@ -157,7 +157,7 @@ class Output(unittest.TestCase):
 
     def _test_expected_error(self, plan: str, flags: T.Optional[str],expected: str,
                              *args, exit_code: T.Optional[int]=None, **kwargs)->None:
-        """Run Ninja with a given plan and flags, and verify its cooked output against an expected content.
+        """Run Shuriken with a given plan and flags, and verify its cooked output against an expected content.
         All *args and **kwargs are passed to the `run` function
         """
         actual = ''
@@ -197,7 +197,7 @@ a
 
 build a: echo
 '''
-        # Only strip color when ninja's output is piped.
+        # Only strip color when shuriken's output is piped.
         self.assertEqual(run(print_red),
 '''[1/1] echo a\x1b[K
 \x1b[31mred\x1b[0m
@@ -237,10 +237,10 @@ build a: cat
 ''')
 
     def test_issue_2499(self) -> None:
-        # This verifies that Ninja prints its status line updates on a single
+        # This verifies that Shuriken prints its status line updates on a single
         # line when running in a smart terminal, and when commands do not have
         # any output. Get the raw command output which includes CR (\r) codes
-        # and all content that was printed by Ninja.
+        # and all content that was printed by Shuriken.
         self.assertEqual(run(
 '''rule touch
   command = touch $out
@@ -261,20 +261,20 @@ build zoo: touch bar
             ])
 
     def test_pr_1685(self) -> None:
-        # Running those tools without .ninja_deps and .ninja_log shouldn't fail.
+        # Running those tools without .shuriken_deps and .shuriken_log shouldn't fail.
         self.assertEqual(run('', flags='-t recompact'), '')
         self.assertEqual(run('', flags='-t restat'), '')
 
     def test_issue_2048(self) -> None:
         with tempfile.TemporaryDirectory() as d:
-            with open(os.path.join(d, 'build.ninja'), 'w'):
+            with open(os.path.join(d, 'build.shuriken'), 'w'):
                 pass
 
-            with open(os.path.join(d, '.ninja_log'), 'w') as f:
-                f.write('# ninja log v4\n')
+            with open(os.path.join(d, '.shuriken_log'), 'w') as f:
+                f.write('# shuriken log v4\n')
 
             try:
-                output = subprocess.check_output([NINJA_PATH, '-t', 'recompact'],
+                output = subprocess.check_output([SHURIKEN_PATH, '-t', 'recompact'],
                                                  cwd=d,
                                                  env=default_env,
                                                  stderr=subprocess.STDOUT,
@@ -377,17 +377,17 @@ shuriken: build stopped: subcommand failed.
         self.assertEqual(run('', pipe=True), 'shuriken: no work to do.\n')
         self.assertEqual(run('', flags='--quiet'), '')
 
-    def test_ninja_status_default(self) -> None:
+    def test_shuriken_status_default(self) -> None:
         'Do we show the default status by default?'
         self.assertEqual(run(Output.BUILD_SIMPLE_ECHO), '[1/1] echo a\x1b[K\ndo thing\n')
 
-    def test_ninja_status_quiet(self) -> None:
+    def test_shuriken_status_quiet(self) -> None:
         'Do we suppress the status information when --quiet is specified?'
         output = run(Output.BUILD_SIMPLE_ECHO, flags='--quiet')
         self.assertEqual(output, 'do thing\n')
 
     def test_status_flag(self) -> None:
-        'Does --status accept a Ninja-style $-format with $description?'
+        'Does --status accept a Shuriken-style $-format with $description?'
         output = run(Output.BUILD_SIMPLE_ECHO,
                      flags="--status '<${finished}/${total}> $description'")
         self.assertEqual(output, '<1/1> echo a\x1b[K\ndo thing\n')
@@ -509,7 +509,7 @@ build out4 : cat in4
 
         self._test_expected_error(plan, '-t compdb-targets',
 '''shuriken: error: compdb-targets expects the name of at least one target
-usage: ninja -t compdb [-hx] target [targets]
+usage: shuriken -t compdb [-hx] target [targets]
 
 options:
   -h     display this help message
@@ -628,7 +628,7 @@ out3<TAB>in3
     def test_explain_dyndep(self):
         plan = dedent('''\
             rule scan
-              command = printf 'ninja_dyndep_version = 1\\nbuild out | out.imp: dyndep\\n' > $out
+              command = printf 'shuriken_dyndep_version = 1\\nbuild out | out.imp: dyndep\\n' > $out
             rule touch
               command = touch $out $out.imp
             build dd: scan
@@ -638,7 +638,7 @@ out3<TAB>in3
             ''')
         output1 = dedent('''\
             shuriken explain: output dd doesn't exist
-            [1/2] printf 'ninja_dyndep_version = 1\\nbuild out | out.imp: dyndep\\n' > dd
+            [1/2] printf 'shuriken_dyndep_version = 1\\nbuild out | out.imp: dyndep\\n' > dd
             shuriken explain: loading dyndep file 'dd'
             shuriken explain: output out doesn't exist
             [2/2] touch out out.imp
@@ -663,7 +663,7 @@ build console2: echo
 build all: phony console1 console2
 default all
 '''
-        self.assertEqual(run(plan, flags='-j2', env={'NINJA_STATUS':''}), '''echo echo
+        self.assertEqual(run(plan, flags='-j2', env={'SHURIKEN_STATUS':''}), '''echo echo
 echo
 echo echo
 echo
@@ -674,7 +674,7 @@ echo
     def test_issue_2621(self):
         """Should result in "multiple rules generate" error"""
         plan = r"""rule dd
-  command = printf 'ninja_dyndep_version = 1\nbuild stamp-$n | out: dyndep\n' > $out
+  command = printf 'shuriken_dyndep_version = 1\nbuild stamp-$n | out: dyndep\n' > $out
 rule touch
   command = touch stamp-$n out
   dyndep = dd-$n
@@ -697,8 +697,8 @@ build stamp-2: touch || dd-2
         self.assertEqual(
             {re.sub(r"^\[\d+/4\] ", "", line) for line in actual_lines[:2]},
             {
-                r"printf 'ninja_dyndep_version = 1\nbuild stamp-1 | out: dyndep\n' > dd-1",
-                r"printf 'ninja_dyndep_version = 1\nbuild stamp-2 | out: dyndep\n' > dd-2",
+                r"printf 'shuriken_dyndep_version = 1\nbuild stamp-1 | out: dyndep\n' > dd-1",
+                r"printf 'shuriken_dyndep_version = 1\nbuild stamp-2 | out: dyndep\n' > dd-2",
             },
         )
         self.assertEqual(
@@ -706,7 +706,7 @@ build stamp-2: touch || dd-2
         )
 
     def test_issue_2681(self):
-        """Ninja should return a status code of 130 when interrupted."""
+        """Shuriken should return a status code of 130 when interrupted."""
         plan = r"""rule sleep
   command = sleep 10
 
@@ -714,8 +714,8 @@ build foo: sleep
 """
         with BuildDir(plan) as b:
             for signum in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
-                with subprocess.Popen([NINJA_PATH, "foo"], cwd=b.path, env=default_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
-                    # Sleep a bit to let Ninja start the build, otherwise the signal could be received
+                with subprocess.Popen([SHURIKEN_PATH, "foo"], cwd=b.path, env=default_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+                    # Sleep a bit to let Shuriken start the build, otherwise the signal could be received
                     # before it, and returncode will be -2.
                     time.sleep(0.2)
                     os.kill(proc.pid, signum)

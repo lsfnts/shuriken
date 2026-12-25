@@ -1,4 +1,4 @@
-This directory contains the Ninja manual and support files used in
+This directory contains the Shuriken manual and support files used in
 building it.  Here's a brief overview of how it works.
 
 The source text, `manual.asciidoc`, is written in the AsciiDoc format.

@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_UTIL_H_
-#define NINJA_UTIL_H_
+#ifndef SHURIKEN_UTIL_H_
+#define SHURIKEN_UTIL_H_
 
 #ifdef _WIN32
 #include "win32port.h"
@@ -26,6 +26,8 @@
 #include <string>
 #include <vector>
 
+struct StringPiece;
+
 #if !defined(__has_cpp_attribute)
 #  define __has_cpp_attribute(x)  0
 #endif
@@ -36,16 +38,20 @@
 #  define NORETURN  // nothing for old compilers
 #endif
 
+/// Whether \a path is `.ninja_log` or another file where Ninja keeps its state.
+/// These are only used with a `.ninja` build file, and stay readable by Ninja.
+bool IsNinjaStateFile(StringPiece path);
+
 /// Log a fatal message and exit.
 NORETURN void Fatal(const char* msg, ...);
 
 // Have a generic fall-through for different versions of C/C++.
 #if __has_cpp_attribute(fallthrough)
-#  define NINJA_FALLTHROUGH [[fallthrough]]
+#  define SHURIKEN_FALLTHROUGH [[fallthrough]]
 #elif defined(__clang__)
-#  define NINJA_FALLTHROUGH [[clang::fallthrough]]
+#  define SHURIKEN_FALLTHROUGH [[clang::fallthrough]]
 #else
-#  define NINJA_FALLTHROUGH // nothing
+#  define SHURIKEN_FALLTHROUGH // nothing
 #endif
 
 /// Log a warning message.
@@ -147,4 +153,4 @@ inline To FunctionCast(From from) {
 
 int platformAwareUnlink(const char* filename);
 
-#endif  // NINJA_UTIL_H_
+#endif  // SHURIKEN_UTIL_H_

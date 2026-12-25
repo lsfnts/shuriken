@@ -79,6 +79,7 @@ shuriken_core_sources = files(
   'src/dyndep_parser.cc',
   'src/edit_distance.cc',
   'src/elide_middle.cc',
+  'src/env_dep.cc',
   'src/eval_env.cc',
   'src/explanations.cc',
   'src/graph.cc',
@@ -100,6 +101,7 @@ shuriken_core_sources = files(
   'src/shuriken_simd.cc',
   'src/shuriken_trace.cc',
   'src/shuriken_watch.cc',
+  'src/simd_bytes.cc',
   'src/state.cc',
   'src/status_printer.cc',
   'src/string_piece_util.cc',
@@ -146,7 +148,7 @@ libshuriken = static_library('shuriken_core',
 exe_sources = []
 if host_sys == 'windows'
   exe_sources += import('windows').compile_resources('windows/shuriken.rc',
-    depend_files: 'windows/ninja.manifest',
+    depend_files: 'windows/shuriken.manifest',
     include_directories: include_directories('windows'),
   )
 endif
@@ -159,7 +161,7 @@ shuriken_dep = declare_dependency(
 )
 
 # '-t browse' needs fork() and embeds a Python script.
-main_sources = files('src/ninja.cc')
+main_sources = files('src/shuriken.cc')
 main_args = []
 if host_sys != 'windows' and cpp.has_function('fork', prefix: '#include <unistd.h>')
   main_sources += files('src/browse.cc')
@@ -169,12 +171,19 @@ if host_sys != 'windows' and cpp.has_function('fork', prefix: '#include <unistd.
     command: ['sh', '-c', 'sh "$0" kBrowsePy < "$1"', '@INPUT0@', '@INPUT1@'],
     capture: true,
   )
-  main_args += ['-DNINJA_HAVE_BROWSE', '-DNINJA_PYTHON="python3"']
+  main_args += ['-DSHURIKEN_HAVE_BROWSE', '-DSHURIKEN_PYTHON="python3"']
+endif
+
+main_deps = [shuriken_dep]
+if get_option('mimalloc')
+  # Only new and delete are replaced, by this file.
+  main_sources += files('src/mimalloc_new_delete.cc')
+  main_deps += dependency('mimalloc')
 endif
 
 shuriken_exe = executable('shuriken', main_sources,
   cpp_args: main_args,
-  dependencies: shuriken_dep,
+  dependencies: main_deps,
   install: true,
 )
 
@@ -193,6 +202,7 @@ if get_option('tests')
     'src/dyndep_parser_test.cc',
     'src/edit_distance_test.cc',
     'src/elide_middle_test.cc',
+    'src/env_dep_test.cc',
     'src/explanations_test.cc',
     'src/graph_test.cc',
     'src/jobserver_pool_test.cc',
@@ -202,6 +212,7 @@ if get_option('tests')
     'src/manifest_parser_test.cc',
     'src/missing_deps_test.cc',
     'src/ninja_test.cc',
+    'src/simd_bytes_test.cc',
     'src/state_test.cc',
     'src/string_piece_test.cc',
     'src/string_piece_util_test.cc',

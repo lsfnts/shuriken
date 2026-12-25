@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_COMMAND_COLLECTOR_H_
-#define NINJA_COMMAND_COLLECTOR_H_
+#ifndef SHURIKEN_COMMAND_COLLECTOR_H_
+#define SHURIKEN_COMMAND_COLLECTOR_H_
 
 #include <cassert>
 #include <unordered_set>
@@ -62,4 +62,4 @@ struct CommandCollector {
   std::vector<Edge*> in_edges;
 };
 
-#endif  //  NINJA_COMMAND_COLLECTOR_H_
+#endif  //  SHURIKEN_COMMAND_COLLECTOR_H_

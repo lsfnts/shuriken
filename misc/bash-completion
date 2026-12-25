@@ -12,10 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Add the following to your .bashrc to tab-complete ninja targets
-#   . path/to/ninja/misc/bash-completion
+# Add the following to your .bashrc to tab-complete shuriken targets
+#   . path/to/shuriken/misc/bash-completion
 
-_ninja_target() {
+_shuriken_target() {
     local cur prev targets dir line targets_command OPTIND
 
     # When available, use bash_completion to:
@@ -49,9 +49,9 @@ _ninja_target() {
 		C) eval dir="$OPTARG" ;;
 	    esac
 	done;
-	targets_command="eval ninja -C \"${dir}\" -t targets all 2>/dev/null | cut -d: -f1"
+	targets_command="eval shuriken -C \"${dir}\" -t targets all 2>/dev/null | cut -d: -f1"
 	COMPREPLY=($(compgen -W '`${targets_command}`' -- "$cur"))
     fi
     return
 }
-complete -F _ninja_target ninja
+complete -F _shuriken_target shuriken

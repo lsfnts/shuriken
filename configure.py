@@ -14,9 +14,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Script that generates the build.ninja for ninja itself.
+"""Script that generates the build.shuriken for shuriken itself.
 
-Projects that use ninja themselves should either write a similar script
+Projects that use shuriken themselves should either write a similar script
 or use a meta-build system that supports Ninja output."""
 
 from optparse import OptionParser
@@ -29,9 +29,9 @@ from typing import Optional, Union, Dict, List, Any, TYPE_CHECKING
 sourcedir = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, os.path.join(sourcedir, 'misc'))
 if TYPE_CHECKING:
-    import misc.ninja_syntax as ninja_syntax
+    import misc.shuriken_syntax as shuriken_syntax
 else:
-    import ninja_syntax
+    import shuriken_syntax
 
 
 class Platform(object):
@@ -110,7 +110,7 @@ class Platform(object):
         return self._platform in ('freebsd', 'linux', 'openbsd', 'bitrig',
                                   'dragonfly')
 
-    def supports_ninja_browse(self) -> bool:
+    def supports_shuriken_browse(self) -> bool:
         return (not self.is_windows()
                 and not self.is_solaris()
                 and not self.is_aix())
@@ -119,14 +119,14 @@ class Platform(object):
         return not (self.is_windows() or self.is_aix())
 
 class Bootstrap:
-    """API shim for ninja_syntax.Writer that instead runs the commands.
+    """API shim for shuriken_syntax.Writer that instead runs the commands.
 
-    Used to bootstrap Ninja from scratch.  In --bootstrap mode this
+    Used to bootstrap Shuriken from scratch.  In --bootstrap mode this
     class is used to execute all the commands to build an executable.
-    It also proxies all calls to an underlying ninja_syntax.Writer, to
+    It also proxies all calls to an underlying shuriken_syntax.Writer, to
     behave like non-bootstrap mode.
     """
-    def __init__(self, writer: ninja_syntax.Writer, verbose: bool = False) -> None:
+    def __init__(self, writer: shuriken_syntax.Writer, verbose: bool = False) -> None:
         self.writer = writer
         self.verbose = verbose
         # Map of variable name => expanded variable value.
@@ -143,7 +143,7 @@ class Bootstrap:
         return self.writer.newline()
 
     def variable(self, key: str, val: str) -> None:
-        # In bootstrap mode, we have no ninja process to catch /showIncludes
+        # In bootstrap mode, we have no shuriken process to catch /showIncludes
         # output.
         self.vars[key] = self._expand(val).replace('/showIncludes', '')
         return self.writer.variable(key, val)
@@ -171,7 +171,7 @@ class Bootstrap:
             'out': self._expand_paths(outputs)
         }
         for key, val in kwargs.get('variables', []):
-            local_vars[key] = ' '.join(ninja_syntax.as_list(val))
+            local_vars[key] = ' '.join(shuriken_syntax.as_list(val))
 
         self._run_command(self._expand(cmd, local_vars))
 
@@ -182,12 +182,12 @@ class Bootstrap:
 
     def _expand_paths(self, paths: Optional[Union[str, List[str]]]) -> str:
         """Expand $vars in an array of paths, e.g. from a 'build' block."""
-        paths = ninja_syntax.as_list(paths)
+        paths = shuriken_syntax.as_list(paths)
         return ' '.join(map(self._shell_escape, (map(self._expand, paths))))
 
     def _expand(self, str: str, local_vars: Dict[str, str] = {}) -> str:
         """Expand $vars in a string."""
-        return ninja_syntax.expand(str, self.vars, local_vars)
+        return shuriken_syntax.expand(str, self.vars, local_vars)
 
     def _shell_escape(self, path: str) -> str:
         """Quote paths containing spaces."""
@@ -207,7 +207,7 @@ class Bootstrap:
 parser = OptionParser()
 profilers = ['gmon', 'pprof']
 parser.add_option('--bootstrap', action='store_true',
-                  help='bootstrap a ninja binary from nothing')
+                  help='bootstrap a shuriken binary from nothing')
 parser.add_option('--verbose', action='store_true',
                   help='enable verbose build')
 parser.add_option('--platform',
@@ -246,9 +246,9 @@ if options.host:
 else:
     host = platform
 
-BUILD_FILENAME = 'build.ninja'
-ninja_writer = ninja_syntax.Writer(open(BUILD_FILENAME, 'w'))
-n: Union[ninja_syntax.Writer, Bootstrap] = ninja_writer
+BUILD_FILENAME = 'build.shuriken'
+shuriken_writer = shuriken_syntax.Writer(open(BUILD_FILENAME, 'w'))
+n: Union[shuriken_syntax.Writer, Bootstrap] = shuriken_writer
 
 if options.bootstrap:
     # Make the build directory.
@@ -256,16 +256,16 @@ if options.bootstrap:
         os.mkdir('build')
     except OSError:
         pass
-    # Wrap ninja_writer with the Bootstrapper, which also executes the
+    # Wrap shuriken_writer with the Bootstrapper, which also executes the
     # commands.
-    print('bootstrapping ninja...')
+    print('bootstrapping shuriken...')
     n = Bootstrap(n, verbose=options.verbose)  # type: ignore # Incompatible types in assignment
 
-n.comment('This file is used to build ninja itself.')
+n.comment('This file is used to build shuriken itself.')
 n.comment('It is generated by ' + os.path.basename(__file__) + '.')
 n.newline()
 
-n.variable('ninja_required_version', '1.3')
+n.variable('shuriken_required_version', '1.3')
 n.newline()
 
 n.comment('The arguments passed to configure.py, for rerunning it.')
@@ -332,7 +332,7 @@ if platform.is_msvc():
     cflags = ['/showIncludes',
               '/nologo',  # Don't print startup banner.
               '/utf-8',
-              '/std:c++17',
+              '/std:c++20',
               '/Zi',  # Create pdb with debug info.
               '/W4',  # Highest warning level.
               '/WX',  # Warnings as errors.
@@ -348,7 +348,7 @@ if platform.is_msvc():
               '/Zc:__cplusplus',
               '/DNOMINMAX', '/D_CRT_SECURE_NO_WARNINGS',
               '/D_HAS_EXCEPTIONS=0',
-              '/DNINJA_PYTHON="%s"' % options.with_python]
+              '/DSHURIKEN_PYTHON="%s"' % options.with_python]
     if options.warnings_as_errors:
         cflags.append('/WX')
     if platform.msvc_needs_fs():
@@ -364,9 +364,9 @@ else:
               '-Wno-unused-parameter',
               '-fno-rtti',
               '-fno-exceptions',
-              '-std=c++17',
+              '-std=c++20',
               '-fvisibility=hidden', '-pipe',
-              '-DNINJA_PYTHON="%s"' % options.with_python]
+              '-DSHURIKEN_PYTHON="%s"' % options.with_python]
     if options.warnings_as_errors:
         cflags += [ "-Werror" ]
     if options.debug:
@@ -416,8 +416,8 @@ else:
 
 if platform.supports_ppoll() and not options.force_pselect:
     cflags.append('-DUSE_PPOLL')
-if platform.supports_ninja_browse():
-    cflags.append('-DNINJA_HAVE_BROWSE')
+if platform.supports_shuriken_browse():
+    cflags.append('-DSHURIKEN_HAVE_BROWSE')
 
 # Search for generated headers relative to build dir.
 cflags.append('-I.')
@@ -426,7 +426,7 @@ def shell_escape(str: str) -> str:
     """Escape str such that it's interpreted as a single argument by
     the shell."""
 
-    # This isn't complete, but it's just enough to make NINJA_PYTHON work.
+    # This isn't complete, but it's just enough to make SHURIKEN_PYTHON work.
     if platform.is_windows():
       return str
     if '"' in str:
@@ -486,7 +486,7 @@ n.newline()
 
 objs = []
 
-if platform.supports_ninja_browse():
+if platform.supports_shuriken_browse():
     n.comment('browse_py.h is used to inline browse.py.')
     n.rule('inline',
            command='"%s"' % src('inline.sh') + ' $varname < $in > $out',
@@ -499,7 +499,7 @@ if platform.supports_ninja_browse():
     objs += cxx('browse', order_only=built('browse_py.h'))
     n.newline()
 
-n.comment('the depfile parser and ninja lexers are generated using re2c.')
+n.comment('the depfile parser and shuriken lexers are generated using re2c.')
 def has_re2c() -> bool:
     try:
         proc = subprocess.Popen(['re2c', '-V'], stdout=subprocess.PIPE)
@@ -520,19 +520,19 @@ n.newline()
 
 cxxvariables = []
 if platform.is_msvc():
-    cxxvariables = [('pdb', 'ninja.pdb')]
+    cxxvariables = [('pdb', 'shuriken.pdb')]
 
-n.comment('Generate a library for `ninja-re2c`.')
+n.comment('Generate a library for `shuriken-re2c`.')
 re2c_objs = []
 for name in ['depfile_parser', 'lexer']:
     re2c_objs += cxx(name, variables=cxxvariables)
 if platform.is_msvc():
-    n.build(built('ninja-re2c.lib'), 'ar', re2c_objs)
+    n.build(built('shuriken-re2c.lib'), 'ar', re2c_objs)
 else:
-    n.build(built('libninja-re2c.a'), 'ar', re2c_objs)
+    n.build(built('libshuriken-re2c.a'), 'ar', re2c_objs)
 n.newline()
 
-n.comment('Core source files all build into ninja library.')
+n.comment('Core source files all build into shuriken library.')
 objs.extend(re2c_objs)
 for name in ['build',
              'build_log',
@@ -545,6 +545,7 @@ for name in ['build',
              'dyndep_parser',
              'edit_distance',
              'elide_middle',
+             'env_dep',
              'eval_env',
              'explanations',
              'graph',
@@ -558,6 +559,7 @@ for name in ['build',
              'missing_deps',
              'parser',
              'real_command_runner',
+             'simd_bytes',
              'state',
              'status_printer',
              'string_piece_util',
@@ -581,15 +583,15 @@ else:
 if platform.is_aix():
     objs += cc('getopt')
 if platform.is_msvc():
-    ninja_lib = n.build(built('ninja.lib'), 'ar', objs)
+    shuriken_lib = n.build(built('shuriken.lib'), 'ar', objs)
 else:
-    ninja_lib = n.build(built('libninja.a'), 'ar', objs)
+    shuriken_lib = n.build(built('libshuriken.a'), 'ar', objs)
 n.newline()
 
 if platform.is_msvc():
-    libs.append('ninja.lib')
+    libs.append('shuriken.lib')
 else:
-    libs.append('-lninja')
+    libs.append('-lshuriken')
 
 if platform.is_aix() and not platform.is_os400_pase():
     libs.append('-lperfstat')
@@ -597,19 +599,19 @@ if platform.is_aix() and not platform.is_os400_pase():
 all_targets = []
 
 n.comment('Main executable is library plus main() function.')
-objs = cxx('ninja', variables=cxxvariables)
-ninja = n.build(binary('ninja'), 'link', objs, implicit=ninja_lib,
+objs = cxx('shuriken', variables=cxxvariables)
+shuriken = n.build(binary('shuriken'), 'link', objs, implicit=shuriken_lib,
                 variables=[('libs', libs)])
 n.newline()
-all_targets += ninja
+all_targets += shuriken
 
 if options.bootstrap:
-    # We've built the ninja binary.  Don't run any more commands
+    # We've built the shuriken binary.  Don't run any more commands
     # through the bootstrap executor, but continue writing the
-    # build.ninja file.
-    n = ninja_writer
+    # build.shuriken file.
+    n = shuriken_writer
 
-# Build the ninja_test executable only if the GTest source directory
+# Build the shuriken_test executable only if the GTest source directory
 # is provided explicitly. Either from the environment with GTEST_SOURCE_DIR
 # or with the --gtest-source-dir command-line option.
 #
@@ -630,7 +632,7 @@ if gtest_src_dir:
         print('ERROR: Missing GoogleTest source file: %s' % gtest_all_cc)
         sys.exit(1)
 
-    n.comment('Tests all build into ninja_test executable.')
+    n.comment('Tests all build into shuriken_test executable.')
 
     # Test-specific version of cflags, must include the GoogleTest
     # include directory.
@@ -639,7 +641,7 @@ if gtest_src_dir:
 
     test_variables = [('cflags', test_cflags)]
     if platform.is_msvc():
-        test_variables += [('pdb', 'ninja_test.pdb')]
+        test_variables += [('pdb', 'shuriken_test.pdb')]
 
     test_names = [
         'build_log_test',
@@ -652,6 +654,7 @@ if gtest_src_dir:
         'dyndep_parser_test',
         'edit_distance_test',
         'elide_middle_test',
+        'env_dep_test',
         'explanations_test',
         'graph_test',
         'jobserver_test',
@@ -659,7 +662,8 @@ if gtest_src_dir:
         'json_test',
         'lexer_test',
         'manifest_parser_test',
-        'ninja_test',
+        'shuriken_test',
+        'simd_bytes_test',
         'state_test',
         'string_piece_util_test',
         'subprocess_test',
@@ -685,10 +689,10 @@ if gtest_src_dir:
     # Do not use cxx() directly to ensure the object file is under $builddir.
     objs += n.build(built('gtest_all' + objext), 'cxx', gtest_all_cc, variables=gtest_all_variables)
 
-    ninja_test = n.build(binary('ninja_test'), 'link', objs, implicit=ninja_lib,
+    shuriken_test = n.build(binary('shuriken_test'), 'link', objs, implicit=shuriken_lib,
                          variables=[('libs', libs)])
     n.newline()
-    all_targets += ninja_test
+    all_targets += shuriken_test
 
 n.comment('Ancillary executables.')
 
@@ -708,16 +712,16 @@ for name in ['build_log_perftest',
     cxxvariables = [('pdb', name + '.pdb')]
   objs = cxx(name, variables=cxxvariables)
   all_targets += n.build(binary(name), 'link', objs,
-                         implicit=ninja_lib, variables=[('libs', libs)])
+                         implicit=shuriken_lib, variables=[('libs', libs)])
 
 n.newline()
 
 n.comment('Generate a graph using the "graph" tool.')
 n.rule('gendot',
-       command='./ninja -t graph all > $out')
+       command='./shuriken -t graph all > $out')
 n.rule('gengraph',
        command='dot -Tpng $in > $out')
-dot = n.build(built('graph.dot'), 'gendot', ['ninja', 'build.ninja'])
+dot = n.build(built('graph.dot'), 'gendot', ['shuriken', 'build.shuriken'])
 n.build('graph.png', 'gengraph', dot)
 n.newline()
 
@@ -763,12 +767,12 @@ if not host.is_mingw():
            command='${configure_env}%s $root/configure.py $configure_args' %
                options.with_python,
            generator=True)
-    n.build('build.ninja', 'configure',
+    n.build('build.shuriken', 'configure',
             implicit=['$root/configure.py',
-                      os.path.normpath('$root/misc/ninja_syntax.py')])
+                      os.path.normpath('$root/misc/shuriken_syntax.py')])
     n.newline()
 
-n.default(ninja)
+n.default(shuriken)
 n.newline()
 
 if host.is_linux():
@@ -790,14 +794,14 @@ if options.bootstrap:
     rebuild_args = []
 
     if platform.can_rebuild_in_place():
-        rebuild_args.append('./ninja')
+        rebuild_args.append('./shuriken')
     else:
         if platform.is_windows():
-            bootstrap_exe = 'ninja.bootstrap.exe'
-            final_exe = 'ninja.exe'
+            bootstrap_exe = 'shuriken.bootstrap.exe'
+            final_exe = 'shuriken.exe'
         else:
-            bootstrap_exe = './ninja.bootstrap'
-            final_exe = './ninja'
+            bootstrap_exe = './shuriken.bootstrap'
+            final_exe = './shuriken'
 
         if os.path.exists(bootstrap_exe):
             os.unlink(bootstrap_exe)

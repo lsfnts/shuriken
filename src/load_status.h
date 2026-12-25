@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_LOAD_STATUS_H_
-#define NINJA_LOAD_STATUS_H_
+#ifndef SHURIKEN_LOAD_STATUS_H_
+#define SHURIKEN_LOAD_STATUS_H_
 
 enum LoadStatus {
   LOAD_ERROR,
@@ -21,4 +21,4 @@ enum LoadStatus {
   LOAD_NOT_FOUND,
 };
 
-#endif  // NINJA_LOAD_STATUS_H_
+#endif  // SHURIKEN_LOAD_STATUS_H_

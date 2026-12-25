@@ -12,9 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_DEPS_LOG_H_
-#define NINJA_DEPS_LOG_H_
+#ifndef SHURIKEN_DEPS_LOG_H_
+#define SHURIKEN_DEPS_LOG_H_
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -55,7 +56,7 @@ struct State;
 ///    path records contain the string name of the path, followed by up to 3
 ///      padding bytes to align on 4 byte boundaries, followed by the
 ///      one's complement of the expected index of the record (to detect
-///      concurrent writes of multiple ninja processes to the log).
+///      concurrent writes of multiple shuriken processes to the log).
 ///    dependency records are an array of 4-byte integers
 ///      [output path id,
 ///       output path mtime (lower 4 bytes), output path mtime (upper 4 bytes),
@@ -78,12 +79,11 @@ struct DepsLog {
 
   // Reading (startup-time) interface.
   struct Deps {
-    Deps(int64_t mtime, int node_count)
-        : mtime(mtime), node_count(node_count), nodes(new Node*[node_count]) {}
-    ~Deps() { delete [] nodes; }
+    Deps(int64_t mtime, int node_count, Node** nodes)
+        : mtime(mtime), node_count(node_count), nodes(nodes) {}
     TimeStamp mtime;
     int node_count;
-    Node** nodes;
+    Node** nodes;  // Owned by DepsLog::node_lists_.
   };
   LoadStatus Load(const std::string& path, State* state, std::string* err);
   Deps* GetDeps(Node* node);
@@ -123,8 +123,11 @@ struct DepsLog {
   std::vector<Node*> nodes_;
   /// Maps id -> deps of that id.
   std::vector<Deps*> deps_;
+  /// Storage for Deps::nodes: one block for everything that was loaded, and
+  /// one for each list recorded since.
+  std::vector<std::unique_ptr<Node*[]>> node_lists_;
 
   friend struct DepsLogTest;
 };
 
-#endif  // NINJA_DEPS_LOG_H_
+#endif  // SHURIKEN_DEPS_LOG_H_

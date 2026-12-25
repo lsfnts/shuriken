@@ -25,11 +25,13 @@
 #include "depfile_parser.h"
 #include "deps_log.h"
 #include "disk_interface.h"
+#include "env_dep.h"
 #include "manifest_parser.h"
 #include "metrics.h"
 #include "shuriken_cas.h"
 #include "state.h"
 #include "third_party/emhash/hash_table8.hpp"
+#include "string_piece_util.h"
 #include "util.h"
 
 using namespace std;
@@ -321,6 +323,14 @@ bool RecomputeOutputsDirtyCache::RecomputeOutputDirty(
 }  // namespace
 
 bool Node::Stat(DiskInterface* disk_interface, string* err) {
+  if (IsEnvDep(path_)) {
+    // A variable has no time stamp: it's older than anything, or missing if it
+    // changed, which makes its users dirty.
+    const bool unchanged = IsEnvDepUnchanged(path_);
+    mtime_ = unchanged ? 1 : 0;
+    exists_ = unchanged ? ExistenceStatusExists : ExistenceStatusMissing;
+    return true;
+  }
   mtime_ = disk_interface->Stat(path_, err);
   if (mtime_ == -1) {
     return false;
@@ -348,7 +358,8 @@ bool DependencyScan::PreStatTargets(const std::vector<Node*>& targets,
     worklist.pop_back();
     if (!n || !visited.emplace(n, static_cast<uint8_t>(1)).second)
       continue;
-    if (!n->status_known())
+    // Environment variables aren't on the disk: Node::Stat() handles them.
+    if (!n->status_known() && !IsEnvDep(n->path()))
       to_stat.push_back(n);
 
     if (Edge* e = n->in_edge()) {
@@ -458,7 +469,11 @@ bool DependencyScan::RecomputeEdgesInputsDirty(
   // Newly encountered edges may load dyndep files and gain
   // outputs that correspond to some of our inputs.
   for (size_t i = 0; i < input_range.size(); ++i) {
-    if (!RecomputeNodeDirty(input_range[i], stack, validation_nodes, err))
+    Node* input = input_range[i];
+    // Most inputs are headers that an earlier edge has already looked at.
+    if (!input->in_edge() && input->status_known())
+      continue;
+    if (!RecomputeNodeDirty(input, stack, validation_nodes, err))
       return false;
   }
 
@@ -497,9 +512,14 @@ bool DependencyScan::RecomputeNodeDirty(Node* node, std::vector<Node*>* stack,
     // This node has no in-edge; it is dirty if it is missing.
     if (!node->StatIfNecessary(disk_interface_, err))
       return false;
-    if (!node->exists())
-      explanations_.Record(node, "%s has no in-edge and is missing",
-                           node->path().c_str());
+    if (!node->exists()) {
+      if (IsEnvDep(node->path()))
+        explanations_.Record(node, "environment variable %s changed",
+                             EnvDepName(node->path()).c_str());
+      else
+        explanations_.Record(node, "%s has no in-edge and is missing",
+                             node->path().c_str());
+    }
     node->set_dirty(!node->exists());
     return true;
   }
@@ -665,7 +685,7 @@ bool DependencyScan::VerifyDAG(Node* node, vector<Node*>* stack, string* err) {
 
   // Make the cycle clear by reporting its start as the node at its end
   // instead of some other output of the starting edge.  For example,
-  // running 'ninja b' on
+  // running 'shuriken b' on
   //   build a b: cat c
   //   build c: cat a
   // should report a -> c -> a instead of b -> c -> a.
@@ -787,11 +807,17 @@ struct EdgeEnv : public Env {
 
   EdgeEnv(const Edge* const edge, const EscapeKind escape)
       : edge_(edge), escape_in_out_(escape), recursive_(false) {}
-  virtual std::string LookupVariable(StringPiece var);
+  virtual std::string LookupVariable(StringPiece var) {
+    std::string result;
+    AppendVariable(var, &result);
+    return result;
+  }
+  virtual void AppendVariable(StringPiece var, std::string* result);
 
-  /// Given a span of Nodes, construct a list of paths suitable for a command
+  /// Given a span of Nodes, append a list of paths suitable for a command
   /// line.
-  std::string MakePathList(const Node* const* span, size_t size, char sep) const;
+  void AppendPathList(const Node* const* span, size_t size, char sep,
+                      std::string* result) const;
 
  private:
   std::vector<std::string> lookups_;
@@ -800,17 +826,18 @@ struct EdgeEnv : public Env {
   bool recursive_;
 };
 
-std::string EdgeEnv::LookupVariable(StringPiece var) {
+void EdgeEnv::AppendVariable(StringPiece var, std::string* result) {
   if (var == "in" || var == "in_newline") {
     int explicit_deps_count =
         static_cast<int>(edge_->inputs_.size() - edge_->implicit_deps_ -
                          edge_->order_only_deps_);
-    return MakePathList(edge_->inputs_.data(), explicit_deps_count,
-                        var == "in" ? ' ' : '\n');
+    return AppendPathList(edge_->inputs_.data(), explicit_deps_count,
+                          var == "in" ? ' ' : '\n', result);
   } else if (var == "out") {
     int explicit_outs_count =
         static_cast<int>(edge_->outputs_.size() - edge_->implicit_outs_);
-    return MakePathList(&edge_->outputs_[0], explicit_outs_count, ' ');
+    return AppendPathList(&edge_->outputs_[0], explicit_outs_count, ' ',
+                          result);
   }
 
   // Technical note about the lookups_ vector.
@@ -861,7 +888,7 @@ std::string EdgeEnv::LookupVariable(StringPiece var) {
     }
   }
 
-  // See notes on BindingEnv::LookupWithFallback.
+  // See notes on BindingEnv::AppendWithFallback.
   const EvalString* eval = edge_->rule_->GetBinding(var);
   bool record_varname = recursive_ && eval;
   if (record_varname)
@@ -872,32 +899,35 @@ std::string EdgeEnv::LookupVariable(StringPiece var) {
   recursive_ = true;
   // Without local bindings, env_ is the enclosing file scope, which must
   // not take precedence over the rule.
-  std::string result = !edge_->has_local_bindings_ && eval
-                           ? eval->Evaluate(this)
-                           : edge_->env_->LookupWithFallback(var, eval, this);
+  if (!edge_->has_local_bindings_ && eval)
+    eval->AppendEvaluated(this, result);
+  else
+    edge_->env_->AppendWithFallback(var, eval, this, result);
   if (record_varname)
     lookups_.pop_back();
-  return result;
 }
 
-std::string EdgeEnv::MakePathList(const Node* const* const span,
-                                  const size_t size, const char sep) const {
-  string result;
+void EdgeEnv::AppendPathList(const Node* const* const span, const size_t size,
+                             const char sep, std::string* result) const {
+  string decanonicalized;
   for (const Node* const* i = span; i != span + size; ++i) {
-    if (!result.empty())
-      result.push_back(sep);
-    const string& path = (*i)->PathDecanonicalized();
+    if (i != span)
+      result->push_back(sep);
+    const string* path = &(*i)->path();
+    if ((*i)->slash_bits()) {
+      decanonicalized = (*i)->PathDecanonicalized();
+      path = &decanonicalized;
+    }
     if (escape_in_out_ == kShellEscape) {
 #ifdef _WIN32
-      GetWin32EscapedString(path, &result);
+      GetWin32EscapedString(*path, result);
 #else
-      GetShellEscapedString(path, &result);
+      GetShellEscapedString(*path, result);
 #endif
     } else {
-      result.append(path);
+      result->append(*path);
     }
   }
-  return result;
 }
 
 std::string Edge::EvaluateCommand(const bool incl_rsp_file) const {
@@ -906,6 +936,13 @@ std::string Edge::EvaluateCommand(const bool incl_rsp_file) const {
     string rspfile_content = GetBinding("rspfile_content");
     if (!rspfile_content.empty())
       command += ";rspfile=" + rspfile_content;
+    const string env_deps = GetBinding("env_deps");
+    if (!env_deps.empty()) {
+      for (StringPiece name : SplitStringPiece(env_deps, ' ')) {
+        if (!name.empty())
+          command += ";" + RecordEnvDep("env:" + name.AsString());
+      }
+    }
   }
   return command;
 }
@@ -1184,11 +1221,16 @@ std::optional<EdgeInputsRange> ImplicitDepLoader::LoadDepsFromLog(Edge* edge,
 
   Node** nodes = deps->nodes;
   const size_t node_count = deps->node_count;
+  edge->inputs_.reserve(edge->inputs_.size() + node_count);
   const auto implicit_dep = edge->inputs_.end() - edge->order_only_deps_;
 
   edge->implicit_deps_ += static_cast<int>(node_count);
+  // Out edges are followed when something built the node, so source files don't
+  // need them. That's nearly all nodes here: headers, listed for every object
+  // file. But a dyndep file could still turn a source into an output.
   for (size_t i = 0; i < node_count; ++i) {
-    nodes[i]->AddOutEdge(edge);
+    if (nodes[i]->in_edge() || state_->has_dyndeps_)
+      nodes[i]->AddOutEdge(edge);
   }
 
   const auto begin = edge->inputs_.insert(implicit_dep, nodes, nodes + node_count);

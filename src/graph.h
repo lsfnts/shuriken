@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_GRAPH_H_
-#define NINJA_GRAPH_H_
+#ifndef SHURIKEN_GRAPH_H_
+#define SHURIKEN_GRAPH_H_
 
 #include <algorithm>
 #include <optional>
@@ -112,7 +112,7 @@ struct Node {
   void set_in_edge(Edge* edge) { in_edge_ = edge; }
 
   /// Indicates whether this node was generated from a depfile or dyndep file,
-  /// instead of being a regular input or output from the Ninja manifest.
+  /// instead of being a regular input or output from the Shuriken manifest.
   bool generated_by_dep_loader() const { return generated_by_dep_loader_; }
 
   void set_generated_by_dep_loader(bool value) {
@@ -300,7 +300,7 @@ struct Edge {
   bool has_local_bindings_ = false;
 
   // Historical info: how long did this edge take last time,
-  // as per .ninja_log, if known? Defaults to -1 if unknown.
+  // as per .shuriken_log, if known? Defaults to -1 if unknown.
   int64_t prev_elapsed_time_millis = -1;
 };
 
@@ -599,4 +599,4 @@ struct InputsCollector {
   std::set<const Node*> visited_nodes_;
 };
 
-#endif  // NINJA_GRAPH_H_
+#endif  // SHURIKEN_GRAPH_H_

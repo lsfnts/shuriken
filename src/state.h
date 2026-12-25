@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_STATE_H_
-#define NINJA_STATE_H_
+#ifndef SHURIKEN_STATE_H_
+#define SHURIKEN_STATE_H_
 
 #include <map>
 #include <set>
@@ -145,6 +145,9 @@ struct State {
 
   BindingEnv bindings_;
   std::vector<Node*> defaults_;
+
+  /// Whether any edge has a dyndep binding, i.e. edges can gain outputs later.
+  bool has_dyndeps_ = false;
 };
 
-#endif  // NINJA_STATE_H_
+#endif  // SHURIKEN_STATE_H_

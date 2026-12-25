@@ -34,6 +34,7 @@
 #include "depfile_parser.h"
 #include "deps_log.h"
 #include "disk_interface.h"
+#include "env_dep.h"
 #include "exit_status.h"
 #include "explanations.h"
 #include "graph.h"
@@ -836,7 +837,7 @@ Builder::Builder(State* state, const BuildConfig& config, BuildLog* build_log,
       explanations_(g_explaining ? new Explanations(status) : nullptr),
       scan_(state, build_log, deps_log, disk_interface,
             &config_.depfile_parser_options, explanations_.get()) {
-  lock_file_path_ = ".ninja_lock";
+  lock_file_path_ = config.ninja_names ? ".ninja_lock" : ".shuriken_lock";
   string build_dir = state_->bindings_.LookupVariable("builddir");
   if (!build_dir.empty())
     lock_file_path_ = build_dir + "/" + lock_file_path_;
@@ -1477,7 +1478,27 @@ bool Builder::ExtractDeps(BuildResult::CommandCompleted& result,
     if (content.empty())
       return true;
 
+    auto add_dep = [&](StringPiece path) {
+      if (IsEnvDep(path)) {
+        deps_nodes->push_back(state_->GetNode(RecordEnvDep(path), 0));
+        return;
+      }
+      uint64_t slash_bits;
+      CanonicalizePath(const_cast<char*>(path.str_), &path.len_, &slash_bits);
+      deps_nodes->push_back(state_->GetNode(path, slash_bits));
+    };
+
     if (deps_type == "gcc") {
+      // rustc names the variables that a crate reads while it's compiled in
+      // comments: `# env-dep:NAME=value`, or without a value if it isn't set.
+      const StringPiece kEnvDep("\n# env-dep:");
+      for (size_t at = content.find(kEnvDep.str_, 0, kEnvDep.len_);
+           at != string::npos;
+           at = content.find(kEnvDep.str_, at + 1, kEnvDep.len_)) {
+        const size_t start = at + kEnvDep.len_;
+        const size_t end = content.find_first_of("=\r\n", start);
+        add_dep("env:" + content.substr(start, end - start));
+      }
       DepfileParser deps(config_.depfile_parser_options);
       if (!deps.Parse(&content, err))
         return false;
@@ -1485,22 +1506,16 @@ bool Builder::ExtractDeps(BuildResult::CommandCompleted& result,
       // XXX check depfile matches expected output.
       deps_nodes->reserve(deps.ins_.size());
       for (vector<StringPiece>::iterator i = deps.ins_.begin();
-           i != deps.ins_.end(); ++i) {
-        uint64_t slash_bits;
-        CanonicalizePath(const_cast<char*>(i->str_), &i->len_, &slash_bits);
-        deps_nodes->push_back(state_->GetNode(*i, slash_bits));
-      }
+           i != deps.ins_.end(); ++i)
+        add_dep(*i);
     } else {
       /* deps_type == "zero" */
       const char* ptr = content.c_str();
       const char* const end = &content.back() + 1;
       while (ptr < end) {
         StringPiece piece = ptr;
-        // ptr is advanced first, because `piece.len_` is modified by `CanonicalizePath`
         ptr += piece.size() + 1;
-        uint64_t slash_bits;
-        CanonicalizePath(const_cast<char*>(piece.str_), &piece.len_, &slash_bits);
-        deps_nodes->push_back(state_->GetNode(piece, slash_bits));
+        add_dep(piece);
       }
     }
 

@@ -19,12 +19,19 @@
 using namespace std;
 
 std::string BindingEnv::LookupVariable(StringPiece var) {
-  const auto i = bindings_.find(var);
-  if (i != bindings_.end())
-    return i->second;
-  if (parent_)
-    return parent_->LookupVariable(var);
-  return "";
+  std::string result;
+  AppendVariable(var, &result);
+  return result;
+}
+
+void BindingEnv::AppendVariable(StringPiece var, std::string* result) {
+  for (const BindingEnv* env = this; env; env = env->parent_) {
+    const auto i = env->bindings_.find(var);
+    if (i != env->bindings_.end()) {
+      result->append(i->second);
+      return;
+    }
+  }
 }
 
 void BindingEnv::AddBinding(const std::string& key, StringPiece val) {
@@ -92,20 +99,15 @@ const map<string, std::unique_ptr<const Rule>, StringPieceLess>& BindingEnv::Get
   return rules_;
 }
 
-std::string BindingEnv::LookupWithFallback(StringPiece var,
-                                           const EvalString* eval,
-                                           Env* env) {
+void BindingEnv::AppendWithFallback(StringPiece var, const EvalString* eval,
+                                    Env* env, std::string* result) {
   const auto i = bindings_.find(var);
   if (i != bindings_.end())
-    return i->second;
-
-  if (eval)
-    return eval->Evaluate(env);
-
-  if (parent_)
-    return parent_->LookupVariable(var);
-
-  return "";
+    result->append(i->second);
+  else if (eval)
+    eval->AppendEvaluated(env, result);
+  else if (parent_)
+    parent_->AppendVariable(var, result);
 }
 
 std::string EvalString::Evaluate(Env* env) const {
@@ -115,17 +117,21 @@ std::string EvalString::Evaluate(Env* env) const {
 }
 
 void EvalString::Evaluate(Env* env, std::string* result) const {
+  result->clear();
+  AppendEvaluated(env, result);
+}
+
+void EvalString::AppendEvaluated(Env* env, std::string* result) const {
   if (parsed_.empty()) {
-    result->assign(single_token_);
+    result->append(single_token_);
     return;
   }
 
-  result->clear();
   for (TokenList::const_iterator i = parsed_.begin(); i != parsed_.end(); ++i) {
     if (i->second == RAW)
       result->append(i->first);
     else
-      result->append(env->LookupVariable(i->first));
+      env->AppendVariable(i->first, result);
   }
 }
 

@@ -157,8 +157,8 @@ def generate_html(node: Node) -> str:
 
     return '\n'.join(document)
 
-def ninja_dump(target: str) -> Tuple[str, str, int]:
-    cmd = [args.ninja_command, '-f', args.f, '-t', 'query', target]
+def shuriken_dump(target: str) -> Tuple[str, str, int]:
+    cmd = [args.shuriken_command, '-f', args.f, '-t', 'query', target]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             universal_newlines=True)
     return proc.communicate() + (proc.returncode,)
@@ -198,12 +198,12 @@ class RequestHandler(httpserver.BaseHTTPRequestHandler):
             return
         target = target[1:]
 
-        ninja_output, ninja_error, exit_code = ninja_dump(target)
+        shuriken_output, shuriken_error, exit_code = shuriken_dump(target)
         if exit_code == 0:
-            page_body = generate_html(parse(ninja_output.strip()))
+            page_body = generate_html(parse(shuriken_output.strip()))
         else:
-            # Relay ninja's error message.
-            page_body = '<h1><tt>%s</tt></h1>' % html_escape(ninja_error)
+            # Relay shuriken's error message.
+            page_body = '<h1><tt>%s</tt></h1>' % html_escape(shuriken_error)
 
         self.send_response(200)
         self.end_headers()
@@ -212,7 +212,7 @@ class RequestHandler(httpserver.BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:
         pass  # Swallow console spam.
 
-parser = argparse.ArgumentParser(prog='ninja -t browse')
+parser = argparse.ArgumentParser(prog='shuriken -t browse')
 parser.add_argument('--port', '-p', default=8000, type=int,
     help='Port number to use (default %(default)d)')
 parser.add_argument('--hostname', '-a', default='localhost', type=str,
@@ -220,10 +220,10 @@ parser.add_argument('--hostname', '-a', default='localhost', type=str,
 parser.add_argument('--no-browser', action='store_true',
     help='Do not open a webbrowser on startup.')
 
-parser.add_argument('--ninja-command', default='ninja',
-    help='Path to ninja binary (default %(default)s)')
-parser.add_argument('-f', default='build.ninja',
-    help='Path to build.ninja file (default %(default)s)')
+parser.add_argument('--shuriken-command', default='shuriken',
+    help='Path to shuriken binary (default %(default)s)')
+parser.add_argument('-f', default='build.shuriken',
+    help='Path to build.shuriken file (default %(default)s)')
 parser.add_argument('initial_target', default='all', nargs='?',
     help='Initial target to show (default %(default)s)')
 

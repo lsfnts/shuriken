@@ -1,6 +1,6 @@
 #!/bin/bash
 
-echo Building ninja RPMs..
+echo Building shuriken RPMs..
 GITROOT=$(git rev-parse --show-toplevel)
 cd $GITROOT
 
@@ -11,11 +11,11 @@ echo "Ver: $VER, Release: $REL"
 
 # Create tarball
 mkdir -p $RPMTOPDIR/{SOURCES,SPECS}
-git archive --format=tar --prefix=ninja-${VER}-${REL}/ HEAD | gzip -c > $RPMTOPDIR/SOURCES/ninja-${VER}-${REL}.tar.gz
+git archive --format=tar --prefix=shuriken-${VER}-${REL}/ HEAD | gzip -c > $RPMTOPDIR/SOURCES/shuriken-${VER}-${REL}.tar.gz
 
 # Convert git log to RPM's ChangeLog format (shown with rpm -qp --changelog <rpm file>)
-sed -e "s/%{ver}/$VER/" -e "s/%{rel}/$REL/" misc/packaging/ninja.spec > $RPMTOPDIR/SPECS/ninja.spec
-git log --format="* %cd %aN%n- (%h) %s%d%n" --date=local | sed -r 's/[0-9]+:[0-9]+:[0-9]+ //' >> $RPMTOPDIR/SPECS/ninja.spec
+sed -e "s/%{ver}/$VER/" -e "s/%{rel}/$REL/" misc/packaging/shuriken.spec > $RPMTOPDIR/SPECS/shuriken.spec
+git log --format="* %cd %aN%n- (%h) %s%d%n" --date=local | sed -r 's/[0-9]+:[0-9]+:[0-9]+ //' >> $RPMTOPDIR/SPECS/shuriken.spec
 
 # Build SRC and binary RPMs
 rpmbuild    --quiet                       \
@@ -23,7 +23,7 @@ rpmbuild    --quiet                       \
             --define "_rpmdir $PWD"       \
             --define "_srcrpmdir $PWD"    \
             --define '_rpmfilename %%{NAME}-%%{VERSION}-%%{RELEASE}.%%{ARCH}.rpm' \
-            -ba $RPMTOPDIR/SPECS/ninja.spec &&
+            -ba $RPMTOPDIR/SPECS/shuriken.spec &&
 
 rm -rf $RPMTOPDIR &&
 echo Done

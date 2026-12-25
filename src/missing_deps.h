@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_MISSING_DEPS_H_
-#define NINJA_MISSING_DEPS_H_
+#ifndef SHURIKEN_MISSING_DEPS_H_
+#define SHURIKEN_MISSING_DEPS_H_
 
 #include <map>
 #include <set>
@@ -71,4 +71,4 @@ struct MissingDependencyScanner {
   AdjacencyMap adjacency_map_;
 };
 
-#endif  // NINJA_MISSING_DEPS_H_
+#endif  // SHURIKEN_MISSING_DEPS_H_

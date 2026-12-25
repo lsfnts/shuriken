@@ -12,15 +12,30 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_DISK_INTERFACE_H_
-#define NINJA_DISK_INTERFACE_H_
+#ifndef SHURIKEN_DISK_INTERFACE_H_
+#define SHURIKEN_DISK_INTERFACE_H_
 
+#include <functional>
 #include <shared_mutex>
 #include <string>
+#include <string_view>
+#include <unordered_map>
 #include <vector>
 
-#include "third_party/emhash/hash_table8.hpp"
+#include "hash_map.h"
 #include "timestamp.h"
+
+/// Hashes a string or a piece of one, so that lookups don't have to copy it.
+struct StringViewHash {
+  using is_transparent = void;
+  size_t operator()(std::string_view s) const {
+    return static_cast<size_t>(rapidhash(s.data(), s.size()));
+  }
+};
+
+template <typename V>
+using StatCacheMap =
+    std::unordered_map<std::string, V, StringViewHash, std::equal_to<>>;
 
 /// Interface for reading files from disk.  See DiskInterface for details.
 /// This base offers the minimum interface needed just to read files.
@@ -70,7 +85,7 @@ struct DiskInterface: public FileReader {
 
   /// Create a file, with the specified name and contents
   /// If \a crlf_on_windows is true, \n will be converted to \r\n (only on
-  /// Windows builds of Ninja).
+  /// Windows builds of Shuriken).
   /// Returns true on success, false on failure
   virtual bool WriteFile(const std::string& path, const std::string& contents,
                          bool crlf_on_windows) = 0;
@@ -105,6 +120,10 @@ struct RealDiskInterface : public DiskInterface {
   /// Whether stat information can be cached.  Only has an effect on Windows.
   void AllowStatCache(bool allow);
 
+  /// List the directories of all of \a paths on several threads, to have them
+  /// in the stat cache.  Only has an effect on Windows, if caching is allowed.
+  void PrefetchStatCache(const std::vector<const std::string*>& paths);
+
 #ifdef _WIN32
   /// Whether long paths are enabled.  Only has an effect on Windows.
   bool AreLongPathsEnabled() const;
@@ -118,13 +137,12 @@ struct RealDiskInterface : public DiskInterface {
   /// Whether long paths are enabled.
   bool long_paths_enabled_;
 
-  // Shuriken: Flat open-addressed hash maps (emhash8) instead of nested std::map
-  // red-black trees, guarded by a shared_mutex for parallel batch pre-stat.
-  typedef emhash8::HashMap<std::string, TimeStamp> DirCache;
-  typedef emhash8::HashMap<std::string, DirCache> Cache;
+  typedef StatCacheMap<TimeStamp> DirCache;
+  typedef StatCacheMap<DirCache> Cache;
+  /// Guards cache_, as StatBatch() uses it on several threads.
   mutable std::shared_mutex cache_mu_;
   mutable Cache cache_;
 #endif
 };
 
-#endif  // NINJA_DISK_INTERFACE_H_
+#endif  // SHURIKEN_DISK_INTERFACE_H_

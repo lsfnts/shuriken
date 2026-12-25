@@ -212,7 +212,7 @@ ExitStatus ParseExitStatus(int status) {
 } // anonymous namespace
 
 bool Subprocess::Done() const {
-  // Console subprocesses share console with ninja, and we consider them done
+  // Console subprocesses share console with shuriken, and we consider them done
   // when they exit.
   // For other processes, we consider them done when we have consumed all their
   // output and closed their associated pipe.
@@ -375,7 +375,7 @@ SubprocessSet::WorkResult SubprocessSet::DoWork() {
   }
 
   // ppoll/pselect prioritizes file descriptor events over a signal delivery.
-  // However, if the user is trying to quit ninja, we should react as fast as
+  // However, if the user is trying to quit shuriken, we should react as fast as
   // possible.
   HandlePendingInterruption();
   if (IsInterrupted())
@@ -450,7 +450,7 @@ SubprocessSet::WorkResult SubprocessSet::DoWork() {
   }
 
   // ppoll/pselect prioritizes file descriptor events over a signal delivery.
-  // However, if the user is trying to quit ninja, we should react as fast as
+  // However, if the user is trying to quit shuriken, we should react as fast as
   // possible.
   HandlePendingInterruption();
   if (IsInterrupted())

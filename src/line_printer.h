@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_LINE_PRINTER_H_
-#define NINJA_LINE_PRINTER_H_
+#ifndef SHURIKEN_LINE_PRINTER_H_
+#define SHURIKEN_LINE_PRINTER_H_
 
 #include <stddef.h>
 #include <string>
@@ -73,4 +73,4 @@ struct LinePrinter {
   void PrintOrBuffer(const char *data, size_t size);
 };
 
-#endif  // NINJA_LINE_PRINTER_H_
+#endif  // SHURIKEN_LINE_PRINTER_H_

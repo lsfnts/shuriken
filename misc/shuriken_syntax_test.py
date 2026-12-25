@@ -22,7 +22,7 @@ try:
 except ImportError:
     from io import StringIO
 
-import ninja_syntax
+import shuriken_syntax
 
 LONGWORD = 'a' * 10
 LONGWORDWITHSPACES = 'a'*5 + '$ ' + 'a'*5
@@ -31,7 +31,7 @@ INDENT = '    '
 class TestLineWordWrap(unittest.TestCase):
     def setUp(self) -> None:
         self.out = StringIO()
-        self.n = ninja_syntax.Writer(self.out, width=8)
+        self.n = shuriken_syntax.Writer(self.out, width=8)
 
     def test_single_long_word(self) -> None:
         # We shouldn't wrap a single long word.
@@ -80,7 +80,7 @@ line_one $
                          self.out.getvalue())
 
     def test_fit_many_words(self) -> None:
-        self.n = ninja_syntax.Writer(self.out, width=78)
+        self.n = shuriken_syntax.Writer(self.out, width=78)
         self.n._line('command = cd ../../chrome; python ../tools/grit/grit/format/repack.py ../out/Debug/obj/chrome/chrome_dll.gen/repack/theme_resources_large.pak ../out/Debug/gen/chrome/theme_resources_large.pak', 1)
         self.assertEqual('''\
   command = cd ../../chrome; python ../tools/grit/grit/format/repack.py $
@@ -90,7 +90,7 @@ line_one $
                          self.out.getvalue())
 
     def test_leading_space(self) -> None:
-        self.n = ninja_syntax.Writer(self.out, width=14)  # force wrapping
+        self.n = shuriken_syntax.Writer(self.out, width=14)  # force wrapping
         self.n.variable('foo', ['', '-bar', '-somethinglong'], 0)
         self.assertEqual('''\
 foo = -bar $
@@ -99,7 +99,7 @@ foo = -bar $
                          self.out.getvalue())
 
     def test_embedded_dollar_dollar(self) -> None:
-        self.n = ninja_syntax.Writer(self.out, width=15)  # force wrapping
+        self.n = shuriken_syntax.Writer(self.out, width=15)  # force wrapping
         self.n.variable('foo', ['a$$b', '-somethinglong'], 0)
         self.assertEqual('''\
 foo = a$$b $
@@ -108,7 +108,7 @@ foo = a$$b $
                          self.out.getvalue())
 
     def test_two_embedded_dollar_dollars(self) -> None:
-        self.n = ninja_syntax.Writer(self.out, width=17)  # force wrapping
+        self.n = shuriken_syntax.Writer(self.out, width=17)  # force wrapping
         self.n.variable('foo', ['a$$b', '-somethinglong'], 0)
         self.assertEqual('''\
 foo = a$$b $
@@ -117,7 +117,7 @@ foo = a$$b $
                          self.out.getvalue())
 
     def test_leading_dollar_dollar(self) -> None:
-        self.n = ninja_syntax.Writer(self.out, width=14)  # force wrapping
+        self.n = shuriken_syntax.Writer(self.out, width=14)  # force wrapping
         self.n.variable('foo', ['$$b', '-somethinglong'], 0)
         self.assertEqual('''\
 foo = $$b $
@@ -126,7 +126,7 @@ foo = $$b $
                          self.out.getvalue())
 
     def test_trailing_dollar_dollar(self) -> None:
-        self.n = ninja_syntax.Writer(self.out, width=14)  # force wrapping
+        self.n = shuriken_syntax.Writer(self.out, width=14)  # force wrapping
         self.n.variable('foo', ['a$$', '-somethinglong'], 0)
         self.assertEqual('''\
 foo = a$$ $
@@ -136,24 +136,24 @@ foo = a$$ $
 
 class TestEscapePath(unittest.TestCase):
     def test_space_and_colon(self) -> None:
-        self.assertEqual('foo$ bar', ninja_syntax.escape_path('foo bar'))
-        self.assertEqual('C$:\\foo', ninja_syntax.escape_path('C:\\foo'))
+        self.assertEqual('foo$ bar', shuriken_syntax.escape_path('foo bar'))
+        self.assertEqual('C$:\\foo', shuriken_syntax.escape_path('C:\\foo'))
 
     def test_dollar_in_filename(self) -> None:
-        self.assertEqual('foo$$bar', ninja_syntax.escape_path('foo$bar'))
-        self.assertEqual('foo$$$ bar', ninja_syntax.escape_path('foo$ bar'))
+        self.assertEqual('foo$$bar', shuriken_syntax.escape_path('foo$bar'))
+        self.assertEqual('foo$$$ bar', shuriken_syntax.escape_path('foo$ bar'))
 
-    def test_leading_ninja_variable_is_kept(self) -> None:
+    def test_leading_shuriken_variable_is_kept(self) -> None:
         self.assertEqual('$root/src/foo.cc',
-                         ninja_syntax.escape_path('$root/src/foo.cc'))
-        self.assertEqual('$builddir/ninja.o',
-                         ninja_syntax.escape_path('$builddir/ninja.o'))
+                         shuriken_syntax.escape_path('$root/src/foo.cc'))
+        self.assertEqual('$builddir/shuriken.o',
+                         shuriken_syntax.escape_path('$builddir/shuriken.o'))
 
 
 class TestDefault(unittest.TestCase):
     def setUp(self) -> None:
         self.out = StringIO()
-        self.n = ninja_syntax.Writer(self.out)
+        self.n = shuriken_syntax.Writer(self.out)
 
     def test_escapes_spaces_in_paths(self) -> None:
         # Without escape_path, a single path with a space becomes two defaults.
@@ -168,7 +168,7 @@ class TestDefault(unittest.TestCase):
 class TestBuild(unittest.TestCase):
     def setUp(self) -> None:
         self.out = StringIO()
-        self.n = ninja_syntax.Writer(self.out)
+        self.n = shuriken_syntax.Writer(self.out)
 
     def test_variables_dict(self) -> None:
         self.n.build('out', 'cc', 'in', variables={'name': 'value'})
@@ -197,7 +197,7 @@ build o | io: cc i
         self.n.build('out$put', 'cc', 'in$put')
         self.assertEqual('build out$$put: cc in$$put\n', self.out.getvalue())
 
-    def test_ninja_variable_prefix_in_build_paths(self) -> None:
+    def test_shuriken_variable_prefix_in_build_paths(self) -> None:
         self.n.build('$builddir/out', 'cc', '$root/in.cc')
         self.assertEqual('build $builddir/out: cc $root/in.cc\n',
                          self.out.getvalue())
@@ -205,28 +205,28 @@ build o | io: cc i
 class TestExpand(unittest.TestCase):
     def test_basic(self) -> None:
         vars = {'x': 'X'}
-        self.assertEqual('foo', ninja_syntax.expand('foo', vars))
+        self.assertEqual('foo', shuriken_syntax.expand('foo', vars))
 
     def test_var(self) -> None:
         vars = {'xyz': 'XYZ'}
-        self.assertEqual('fooXYZ', ninja_syntax.expand('foo$xyz', vars))
+        self.assertEqual('fooXYZ', shuriken_syntax.expand('foo$xyz', vars))
 
     def test_vars(self) -> None:
         vars = {'x': 'X', 'y': 'YYY'}
-        self.assertEqual('XYYY', ninja_syntax.expand('$x$y', vars))
+        self.assertEqual('XYYY', shuriken_syntax.expand('$x$y', vars))
 
     def test_space(self) -> None:
         vars: Dict[str, str] = {}
-        self.assertEqual('x y z', ninja_syntax.expand('x$ y$ z', vars))
+        self.assertEqual('x y z', shuriken_syntax.expand('x$ y$ z', vars))
 
     def test_locals(self) -> None:
         vars = {'x': 'a'}
         local_vars = {'x': 'b'}
-        self.assertEqual('a', ninja_syntax.expand('$x', vars))
-        self.assertEqual('b', ninja_syntax.expand('$x', vars, local_vars))
+        self.assertEqual('a', shuriken_syntax.expand('$x', vars))
+        self.assertEqual('b', shuriken_syntax.expand('$x', vars, local_vars))
 
     def test_double(self) -> None:
-        self.assertEqual('a b$c', ninja_syntax.expand('a$ b$$c', {}))
+        self.assertEqual('a b$c', shuriken_syntax.expand('a$ b$$c', {}))
 
 if __name__ == '__main__':
     unittest.main()

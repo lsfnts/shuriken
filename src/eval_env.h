@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef NINJA_EVAL_ENV_H_
-#define NINJA_EVAL_ENV_H_
+#ifndef SHURIKEN_EVAL_ENV_H_
+#define SHURIKEN_EVAL_ENV_H_
 
 #include <map>
 #include <memory>
@@ -30,6 +30,11 @@ namespace shuriken { struct GraphCacheSerializer; }
 struct Env {
   virtual ~Env() {}
   virtual std::string LookupVariable(StringPiece var) = 0;
+  /// Append the value to |result|. Expanding a command goes through several
+  /// levels of variables, so this saves a copy of it for each of them.
+  virtual void AppendVariable(StringPiece var, std::string* result) {
+    result->append(LookupVariable(var));
+  }
 };
 
 /// A tokenized string that contains variable references.
@@ -40,6 +45,8 @@ struct EvalString {
   std::string Evaluate(Env* env) const;
   /// Same, but into |result|, which is cleared first.
   void Evaluate(Env* env, std::string* result) const;
+  /// Same, but appends to |result|.
+  void AppendEvaluated(Env* env, std::string* result) const;
 
   /// @return The string with variables not expanded.
   std::string Unparse() const;
@@ -102,6 +109,7 @@ struct BindingEnv : public Env {
 
   virtual ~BindingEnv() {}
   virtual std::string LookupVariable(StringPiece var);
+  virtual void AppendVariable(StringPiece var, std::string* result);
 
   void AddRule(std::unique_ptr<const Rule> rule);
   const Rule* LookupRule(StringPiece rule_name);
@@ -115,9 +123,10 @@ struct BindingEnv : public Env {
   /// 1) value set on edge itself (edge_->env_)
   /// 2) value set on rule, with expansion in the edge's scope
   /// 3) value set on enclosing scope of edge (edge_->env_->parent_)
-  /// This function takes as parameters the necessary info to do (2).
-  std::string LookupWithFallback(StringPiece var, const EvalString* eval,
-                                 Env* env);
+  /// This function takes as parameters the necessary info to do (2), and
+  /// appends the value to |result|.
+  void AppendWithFallback(StringPiece var, const EvalString* eval, Env* env,
+                          std::string* result);
 
 private:
   friend struct shuriken::GraphCacheSerializer;
@@ -126,4 +135,4 @@ private:
   BindingEnv* parent_;
 };
 
-#endif  // NINJA_EVAL_ENV_H_
+#endif  // SHURIKEN_EVAL_ENV_H_
