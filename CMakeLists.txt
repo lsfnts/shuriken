@@ -148,6 +148,10 @@ add_library(libninja OBJECT
   src/missing_deps.cc
   src/parser.cc
   src/real_command_runner.cc
+  src/shuriken_cas.cc
+  src/shuriken_scheduler.cc
+  src/shuriken_simd.cc
+  src/shuriken_trace.cc
   src/state.cc
   src/status_printer.cc
   src/string_piece_util.cc
@@ -190,8 +194,10 @@ if("src/getopt.c" IN_LIST _src_ninja)
   set_property(SOURCE src/getopt.c PROPERTY LANGUAGE CXX)
 endif()
 
-target_compile_features(libninja PUBLIC cxx_std_17)
-target_compile_features(libninja-re2c PUBLIC cxx_std_17)
+target_compile_features(libninja PUBLIC cxx_std_23)
+target_compile_features(libninja-re2c PUBLIC cxx_std_23)
+find_package(Threads REQUIRED)
+target_link_libraries(libninja PUBLIC Threads::Threads)
 
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 9)
   target_link_libraries(libninja PUBLIC stdc++fs)
@@ -208,18 +214,33 @@ if(CMAKE_SYSTEM_NAME STREQUAL "OS400" OR CMAKE_SYSTEM_NAME STREQUAL "AIX")
   add_compile_definitions(__STDC_FORMAT_MACROS)
 endif()
 
-# Main executable is library plus main() function.
+# Main executables: shuriken (primary) and ninja (drop-in compatibility alias).
 if(NINJA_BUILD_BINARY)
+  add_executable(shuriken src/ninja.cc)
+  target_link_libraries(shuriken PRIVATE libninja libninja-re2c)
   add_executable(ninja src/ninja.cc)
   target_link_libraries(ninja PRIVATE libninja libninja-re2c)
 
   if(WIN32)
+    target_sources(shuriken PRIVATE windows/ninja.manifest)
     target_sources(ninja PRIVATE windows/ninja.manifest)
   endif()
 
   option(NINJA_CLANG_TIDY "Run clang-tidy on source files" OFF)
   if(NINJA_CLANG_TIDY)
-    set_target_properties(libninja-re2c libninja ninja PROPERTIES CXX_CLANG_TIDY "clang-tidy;--use-color")
+    set_target_properties(libninja-re2c libninja shuriken ninja PROPERTIES CXX_CLANG_TIDY "clang-tidy;--use-color")
+  endif()
+endif()
+
+option(SHURIKEN_BUILD_TESTS "Build zero-dependency shuriken_test and shuriken_bench" ON)
+if(SHURIKEN_BUILD_TESTS)
+  add_executable(shuriken_test src/shuriken_test.cc)
+  target_link_libraries(shuriken_test PRIVATE libninja libninja-re2c)
+  add_executable(shuriken_bench src/shuriken_bench.cc)
+  target_link_libraries(shuriken_bench PRIVATE libninja libninja-re2c)
+  if(WIN32)
+    target_sources(shuriken_test PRIVATE windows/ninja.manifest)
+    target_sources(shuriken_bench PRIVATE windows/ninja.manifest)
   endif()
 endif()
 
@@ -335,5 +356,5 @@ if(BUILD_TESTING)
 endif()
 
 if(NINJA_BUILD_BINARY)
-  install(TARGETS ninja)
+  install(TARGETS shuriken ninja)
 endif()

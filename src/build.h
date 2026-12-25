@@ -27,7 +27,15 @@
 #include "exit_status.h"
 #include "graph.h"
 #include "jobserver.h"
+#include "shuriken_simd.h"
+#include "third_party/emhash/hash_table8.hpp"
 #include "util.h"  // int64_t
+
+namespace shuriken {
+class BuildTracer;
+class ContentDigestLog;
+class LocalActionCache;
+}
 
 struct BuildLog;
 struct Builder;
@@ -124,13 +132,15 @@ struct Plan {
   /// Returns 'false' if loading dyndep info fails and 'true' otherwise.
   bool NodeFinished(Node* node, std::string* err);
 
+  typedef emhash8::HashMap<Edge*, Want> WantMap;
+
   void EdgeWanted(const Edge* edge);
-  bool EdgeMaybeReady(std::map<Edge*, Want>::iterator want_e, std::string* err);
+  bool EdgeMaybeReady(WantMap::iterator want_e, std::string* err);
 
   /// Submits a ready edge as a candidate for execution.
   /// The edge may be delayed from running, for example if it's a member of a
   /// currently-full pool.
-  void ScheduleWork(std::map<Edge*, Want>::iterator want_e);
+  void ScheduleWork(WantMap::iterator want_e);
 
   /// Clean the given node during the build.
   /// Return false on error.
@@ -154,7 +164,7 @@ struct Plan {
   /// not contain an entry for an edge, we do not want to build the entry or its
   /// dependents.  If it does contain an entry, the enumeration indicates what
   /// we want for the edge.
-  std::map<Edge*, Want> want_;
+  WantMap want_;
 
   EdgePriorityQueue ready_;
 
@@ -225,6 +235,14 @@ struct BuildConfig {
   /// when non-null.
   const char* progress_status_format = nullptr;
   DepfileParserOptions depfile_parser_options;
+
+  // Shuriken extensions:
+  bool parallel_stat = true;
+  bool content_hash_cutoff = false;
+  std::string cache_dir;
+  bool cache_readonly = false;
+  uint64_t min_free_mem_bytes = 0;
+  std::string trace_file;
 };
 
 /// Builder wraps the build process: starting commands, updating status.
@@ -241,6 +259,20 @@ struct Builder {
 
   /// Clean up after interrupted commands by deleting output files.
   void Cleanup();
+
+  /// Shuriken: Parallel batch pre-stat of all reachable target nodes.
+  bool PreStatTargets(const std::vector<Node*>& targets, std::string* err);
+
+  void SetContentDigestLog(shuriken::ContentDigestLog* log) {
+    content_digest_log_ = log;
+    scan_.set_content_digest_log(log);
+  }
+  void SetActionCache(shuriken::LocalActionCache* cache) {
+    action_cache_ = cache;
+  }
+  void SetTracer(shuriken::BuildTracer* tracer) {
+    tracer_ = tracer;
+  }
 
   Node* AddTarget(const std::string& name, std::string* err);
 
@@ -307,6 +339,17 @@ private:
   std::unique_ptr<Explanations> explanations_;
 
   DependencyScan scan_;
+
+  // Shuriken optional subsystems (non-owning, configured by NinjaMain or tests).
+  shuriken::ContentDigestLog* content_digest_log_ = nullptr;
+  shuriken::LocalActionCache* action_cache_ = nullptr;
+  shuriken::BuildTracer* tracer_ = nullptr;
+  emhash8::HashMap<const Edge*, shuriken::simd::Digest128> pending_cache_keys_;
+
+  /// Try to satisfy `edge` from the LocalActionCache without spawning a process.
+  /// Returns true if cache HIT (edge completed), false on MISS (caller should run).
+  /// Sets `*fatal_err = true` and fills `*err` only on unrecoverable I/O error.
+  bool TryCacheHit(Edge* edge, bool* fatal_err, std::string* err);
 
   /// Keep the global exit code for the build
   ExitStatus exit_code_ = ExitSuccess;

@@ -139,10 +139,20 @@ static bool IsPathSeparator(char c) {
 #endif
 }
 
+#include "shuriken_simd.h"
+
 void CanonicalizePath(char* path, size_t* len, uint64_t* slash_bits) {
   // WARNING: this function is performance-critical; please benchmark
   // any changes you make to it.
   if (*len == 0) {
+    return;
+  }
+
+  // Shuriken SIMD fast-path: if the relative path contains no '\\', no '.',
+  // no "//", and no leading/trailing '/', it is already canonical with
+  // slash_bits == 0.
+  if (shuriken::simd::IsFastCanonicalRelativePath(path, *len)) {
+    *slash_bits = 0;
     return;
   }
 

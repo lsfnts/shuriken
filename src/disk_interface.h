@@ -15,9 +15,11 @@
 #ifndef NINJA_DISK_INTERFACE_H_
 #define NINJA_DISK_INTERFACE_H_
 
-#include <map>
+#include <shared_mutex>
 #include <string>
+#include <vector>
 
+#include "third_party/emhash/hash_table8.hpp"
 #include "timestamp.h"
 
 /// Interface for reading files from disk.  See DiskInterface for details.
@@ -47,6 +49,22 @@ struct DiskInterface: public FileReader {
   /// other errors.
   virtual TimeStamp Stat(const std::string& path, std::string* err) const = 0;
 
+  /// Shuriken: Parallel batch stat for a list of paths.
+  /// Default implementation falls back to sequential Stat(); RealDiskInterface
+  /// overrides with adaptive multi-threaded parallel stat & directory prefetch.
+  virtual bool StatBatch(const std::vector<std::string>& paths,
+                         std::vector<TimeStamp>* mtimes,
+                         std::string* err) const {
+    mtimes->resize(paths.size());
+    for (size_t i = 0; i < paths.size(); ++i) {
+      TimeStamp mt = Stat(paths[i], err);
+      if (mt == -1)
+        return false;
+      (*mtimes)[i] = mt;
+    }
+    return true;
+  }
+
   /// Create a directory, returning false on failure.
   virtual bool MakeDir(const std::string& path) = 0;
 
@@ -74,6 +92,9 @@ struct RealDiskInterface : public DiskInterface {
   RealDiskInterface();
   virtual ~RealDiskInterface() {}
   TimeStamp Stat(const std::string& path, std::string* err) const override;
+  bool StatBatch(const std::vector<std::string>& paths,
+                 std::vector<TimeStamp>* mtimes,
+                 std::string* err) const override;
   bool MakeDir(const std::string& path) override;
   bool WriteFile(const std::string& path, const std::string& contents,
                  bool crlf_on_windows) override;
@@ -97,10 +118,11 @@ struct RealDiskInterface : public DiskInterface {
   /// Whether long paths are enabled.
   bool long_paths_enabled_;
 
-  typedef std::map<std::string, TimeStamp> DirCache;
-  // TODO: Neither a map nor a hashmap seems ideal here.  If the statcache
-  // works out, come up with a better data structure.
-  typedef std::map<std::string, DirCache> Cache;
+  // Shuriken: Flat open-addressed hash maps (emhash8) instead of nested std::map
+  // red-black trees, guarded by a shared_mutex for parallel batch pre-stat.
+  typedef emhash8::HashMap<std::string, TimeStamp> DirCache;
+  typedef emhash8::HashMap<std::string, DirCache> Cache;
+  mutable std::shared_mutex cache_mu_;
   mutable Cache cache_;
 #endif
 };

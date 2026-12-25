@@ -27,7 +27,9 @@
 #include "disk_interface.h"
 #include "manifest_parser.h"
 #include "metrics.h"
+#include "shuriken_cas.h"
 #include "state.h"
+#include "third_party/emhash/hash_table8.hpp"
 #include "util.h"
 
 using namespace std;
@@ -97,9 +99,10 @@ class RecomputeOutputsDirtyCache {
  public:
   RecomputeOutputsDirtyCache(BuildLog* build_log,
                              OptionalExplanations& explanations,
-                             const Edge* edge)
+                             const Edge* edge,
+                             shuriken::ContentDigestLog* digest_log = nullptr)
       : buildLog_(build_log), explanations_(explanations), edge_(edge),
-        logEntry_(edge->outputs_.size()) {}
+        digestLog_(digest_log), logEntry_(edge->outputs_.size()) {}
 
   /// Determines whether at least one output of edge 'edge_' is considered dirty.
   ///
@@ -134,9 +137,14 @@ class RecomputeOutputsDirtyCache {
   /// Returns true if dirty.
   bool Phony(Node* output, const Node* most_recent_input) const;
 
+  /// Shuriken: Returns true iff content-hash early cutoff is active and every
+  /// regular input newer than `ref_mtime` has an unchanged 128-bit content hash.
+  bool NewerInputsContentUnchanged(TimeStamp ref_mtime) const;
+
   const BuildLog* const buildLog_;
   OptionalExplanations& explanations_;
   const Edge* const edge_;
+  shuriken::ContentDigestLog* const digestLog_ = nullptr;
 
   const bool isRestat_ = edge_->GetBindingBool("restat");
   bool generator_ = false;
@@ -215,6 +223,27 @@ bool RecomputeOutputsDirtyCache::Phony(Node* output,
   return false;
 }
 
+bool RecomputeOutputsDirtyCache::NewerInputsContentUnchanged(
+    TimeStamp ref_mtime) const {
+  if (!digestLog_)
+    return false;
+  const size_t regular_inputs = edge_->inputs_.size() - edge_->order_only_deps_;
+  bool checked_any = false;
+  for (size_t i = 0; i < regular_inputs; ++i) {
+    const Node* inp = edge_->inputs_[i];
+    if (inp->mtime() <= ref_mtime)
+      continue;
+    checked_any = true;
+    shuriken::simd::Digest128 digest;
+    bool changed = true;
+    if (!digestLog_->GetOrComputeDigest(inp->path(), inp->mtime(), &digest,
+                                        &changed) || changed) {
+      return false;
+    }
+  }
+  return checked_any;
+}
+
 #define IF_FIRSTRUN(cond)                                     \
   if constexpr (!FIRSTRUN) assert(!(cond));      /* NOLINT */ \
   if constexpr (FIRSTRUN) if (cond)              /* NOLINT */
@@ -240,16 +269,23 @@ bool RecomputeOutputsDirtyCache::RecomputeOutputDirty(
     used_restat = true;
   }
 
-  // Dirty if the output is older than the input.
+  // Dirty if the output is older than the input (unless Shuriken content-hash
+  // early cutoff proves all newer inputs have identical byte content).
   if (!used_restat && most_recent_input &&
       output->mtime() < most_recent_input->mtime()) {
-    explanations_.Record(output,
-                         "output %s older than most recent input %s "
-                         "(%" PRId64 " vs %" PRId64 ")",
-                         output->path().c_str(),
-                         most_recent_input->path().c_str(), output->mtime(),
-                         most_recent_input->mtime());
-    return true;
+    if (NewerInputsContentUnchanged(output->mtime())) {
+      explanations_.Record(output,
+                           "shuriken early-cutoff: content unchanged for newer inputs of %s",
+                           output->path().c_str());
+    } else {
+      explanations_.Record(output,
+                           "output %s older than most recent input %s "
+                           "(%" PRId64 " vs %" PRId64 ")",
+                           output->path().c_str(),
+                           most_recent_input->path().c_str(), output->mtime(),
+                           most_recent_input->mtime());
+      return true;
+    }
   }
 
   if (buildLog_) {
@@ -267,19 +303,19 @@ bool RecomputeOutputsDirtyCache::RecomputeOutputDirty(
         return true;
       }
       if (most_recent_input && entry->mtime < most_recent_input->mtime()) {
-        // May also be dirty due to the mtime in the log being older than the
-        // mtime of the most recent input.  This can occur even when the mtime
-        // on disk is newer if a previous run wrote to the output file but
-        // exited with an error or was interrupted. If this was a restat rule,
-        // then we only check the recorded mtime against the most recent input
-        // mtime and ignore the actual output's mtime above.
-        explanations_.Record(
-            output,
-            "recorded mtime of %s older than most recent input %s (%" PRId64
-            " vs %" PRId64 ")",
-            output->path().c_str(), most_recent_input->path().c_str(),
-            entry->mtime, most_recent_input->mtime());
-        return true;
+        if (NewerInputsContentUnchanged(entry->mtime)) {
+          explanations_.Record(output,
+                               "shuriken early-cutoff: content unchanged for newer inputs of %s",
+                               output->path().c_str());
+        } else {
+          explanations_.Record(
+              output,
+              "recorded mtime of %s older than most recent input %s (%" PRId64
+              " vs %" PRId64 ")",
+              output->path().c_str(), most_recent_input->path().c_str(),
+              entry->mtime, most_recent_input->mtime());
+          return true;
+        }
       }
     }
     IF_FIRSTRUN (!entry.is_valid() && !generator_) {
@@ -306,6 +342,67 @@ void Node::UpdatePhonyMtime(TimeStamp mtime) {
   if (!exists()) {
     mtime_ = std::max(mtime_, mtime);
   }
+}
+
+bool DependencyScan::PreStatTargets(const std::vector<Node*>& targets,
+                                    string* err) {
+  METRIC_RECORD("PreStatTargets");
+  std::vector<Node*> to_stat;
+  emhash8::HashMap<Node*, uint8_t> visited;
+  std::vector<Node*> worklist(targets.begin(), targets.end());
+  DepsLog* dlog = deps_log();
+
+  while (!worklist.empty()) {
+    Node* n = worklist.back();
+    worklist.pop_back();
+    if (!n || !visited.emplace(n, static_cast<uint8_t>(1)).second)
+      continue;
+    if (!n->status_known())
+      to_stat.push_back(n);
+
+    if (Edge* e = n->in_edge()) {
+      for (Node* out : e->outputs_) {
+        if (out && visited.find(out) == visited.end())
+          worklist.push_back(out);
+        if (dlog && out) {
+          if (DepsLog::Deps* deps = dlog->GetDeps(out)) {
+            for (int i = 0; i < deps->node_count; ++i) {
+              Node* dn = deps->nodes[i];
+              if (dn && visited.find(dn) == visited.end())
+                worklist.push_back(dn);
+            }
+          }
+        }
+      }
+      for (Node* inp : e->inputs_) {
+        if (inp && visited.find(inp) == visited.end())
+          worklist.push_back(inp);
+      }
+      for (Node* val : e->validations_) {
+        if (val && visited.find(val) == visited.end())
+          worklist.push_back(val);
+      }
+      if (e->dyndep_ && visited.find(e->dyndep_) == visited.end())
+        worklist.push_back(e->dyndep_);
+    }
+  }
+
+  if (to_stat.empty())
+    return true;
+
+  std::vector<std::string> paths;
+  paths.reserve(to_stat.size());
+  for (Node* n : to_stat)
+    paths.push_back(n->path());
+
+  std::vector<TimeStamp> mtimes;
+  if (!disk_interface_->StatBatch(paths, &mtimes, err))
+    return false;
+
+  for (size_t i = 0; i < to_stat.size(); ++i) {
+    to_stat[i]->SetStatResult(mtimes[i]);
+  }
+  return true;
 }
 
 bool DependencyScan::RecomputeDirty(Node* initial_node,
@@ -483,7 +580,7 @@ bool DependencyScan::RecomputeNodeDirty(Node* node, std::vector<Node*>* stack,
   // We may also be dirty due to output state: missing outputs, out of
   // date outputs, etc.  Visit all outputs and determine whether they're dirty.
   RecomputeOutputsDirtyCache recomputeOutputsDirty(build_log(), explanations_,
-                                                edge);
+                                                   edge, content_digest_log_);
   if (!dirty)
     dirty = recomputeOutputsDirty.all(most_recent_input);
 
@@ -596,7 +693,8 @@ bool DependencyScan::VerifyDAG(Node* node, vector<Node*>* stack, string* err) {
 bool DependencyScan::RecomputeOutputsDirty(const Edge* edge,
                                            const Node* most_recent_input,
                                            string* err) {
-  return RecomputeOutputsDirtyCache(build_log(), explanations_, edge)
+  return RecomputeOutputsDirtyCache(build_log(), explanations_, edge,
+                                    content_digest_log_)
       .all(most_recent_input);
 }
 

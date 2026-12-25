@@ -154,6 +154,8 @@ bool BuildLog::OpenForWriteIfNeeded() {
   return true;
 }
 
+#include "shuriken_simd.h"
+
 struct LineReader {
   explicit LineReader(FILE* file)
     : file_(file), buf_end_(buf_), line_start_(buf_), line_end_(NULL) {
@@ -177,7 +179,8 @@ struct LineReader {
       line_start_ = line_end_ + 1;
     }
 
-    line_end_ = static_cast<char*>(memchr(line_start_, '\n', buf_end_ - line_start_));
+    line_end_ = const_cast<char*>(
+        shuriken::simd::FindByte(line_start_, buf_end_ - line_start_, '\n'));
     if (!line_end_) {
       // No newline. Move rest of data to start of buffer, fill rest.
       size_t already_consumed = line_start_ - buf_;
@@ -187,7 +190,8 @@ struct LineReader {
       size_t read = fread(buf_ + size_rest, 1, sizeof(buf_) - size_rest, file_);
       buf_end_ = buf_ + size_rest + read;
       line_start_ = buf_;
-      line_end_ = static_cast<char*>(memchr(line_start_, '\n', buf_end_ - line_start_));
+      line_end_ = const_cast<char*>(
+          shuriken::simd::FindByte(line_start_, buf_end_ - line_start_, '\n'));
     }
 
     *line_start = line_start_;
@@ -250,46 +254,51 @@ LoadStatus BuildLog::Load(const std::string& path, std::string* err) {
 
     const char kFieldSeparator = '\t';
 
-    char* start = line_start;
-    char* end = static_cast<char*>(memchr(start, kFieldSeparator, line_end - start));
+    const char* start = line_start;
+    const char* end = shuriken::simd::FindByte(start, line_end - start, kFieldSeparator);
     if (!end)
       continue;
-    *end = 0;
 
-    int start_time = 0, end_time = 0;
+    uint64_t start_u = 0, end_u = 0, mtime_u = 0, hash_u = 0;
+    shuriken::simd::ParseUint64Fast(start, end, &start_u);
+    int start_time = static_cast<int>(start_u);
+    start = end + 1;
+
+    end = shuriken::simd::FindByte(start, line_end - start, kFieldSeparator);
+    if (!end)
+      continue;
+    shuriken::simd::ParseUint64Fast(start, end, &end_u);
+    int end_time = static_cast<int>(end_u);
+    start = end + 1;
+
+    end = shuriken::simd::FindByte(start, line_end - start, kFieldSeparator);
+    if (!end)
+      continue;
     TimeStamp mtime = 0;
-
-    start_time = atoi(start);
+    if (start < end && *start == '-') {
+      shuriken::simd::ParseUint64Fast(start + 1, end, &mtime_u);
+      mtime = -static_cast<TimeStamp>(mtime_u);
+    } else {
+      shuriken::simd::ParseUint64Fast(start, end, &mtime_u);
+      mtime = static_cast<TimeStamp>(mtime_u);
+    }
     start = end + 1;
 
-    end = static_cast<char*>(memchr(start, kFieldSeparator, line_end - start));
+    end = shuriken::simd::FindByte(start, line_end - start, kFieldSeparator);
     if (!end)
       continue;
-    *end = 0;
-    end_time = atoi(start);
-    start = end + 1;
-
-    end = static_cast<char*>(memchr(start, kFieldSeparator, line_end - start));
-    if (!end)
-      continue;
-    *end = 0;
-    mtime = strtoll(start, NULL, 10);
-    start = end + 1;
-
-    end = static_cast<char*>(memchr(start, kFieldSeparator, line_end - start));
-    if (!end)
-      continue;
-    std::string output(start, end - start);
+    StringPiece output_sp(start, end - start);
 
     start = end + 1;
     end = line_end;
+    shuriken::simd::ParseHex64Fast(start, end, &hash_u);
 
     LogEntry* entry;
-    Entries::iterator i = entries_.find(output);
+    Entries::iterator i = entries_.find(output_sp);
     if (i != entries_.end()) {
       entry = i->second.get();
     } else {
-      entry = new LogEntry(std::move(output));
+      entry = new LogEntry(std::string(output_sp.str_, output_sp.len_));
       // Passes ownership of |entry| to the map, but keeps the pointer valid.
       entries_.emplace(entry->output, std::unique_ptr<LogEntry>(entry));
       ++unique_entry_count;
@@ -299,9 +308,7 @@ LoadStatus BuildLog::Load(const std::string& path, std::string* err) {
     entry->start_time = start_time;
     entry->end_time = end_time;
     entry->mtime = mtime;
-    char c = *end; *end = '\0';
-    entry->command_hash = (uint64_t)strtoull(start, NULL, 16);
-    *end = c;
+    entry->command_hash = hash_u;
   }
   fclose(file);
 

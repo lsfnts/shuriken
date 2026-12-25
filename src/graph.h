@@ -30,6 +30,8 @@
 #include "timestamp.h"
 #include "util.h"
 
+namespace shuriken { class ContentDigestLog; }
+
 struct BuildLog;
 struct DepfileParserOptions;
 struct DiskInterface;
@@ -57,6 +59,12 @@ struct Node {
     if (status_known())
       return true;
     return Stat(disk_interface, err);
+  }
+
+  /// Shuriken: Populate stat result directly from parallel StatBatch.
+  void SetStatResult(TimeStamp mtime) {
+    mtime_ = mtime;
+    exists_ = (mtime != 0) ? ExistenceStatusExists : ExistenceStatusMissing;
   }
 
   /// Mark as not-yet-stat()ed and not dirty.
@@ -244,6 +252,15 @@ struct Edge {
   int weight() const { return 1; }
   bool outputs_ready() const { return outputs_ready_; }
 
+  /// Shuriken: downstream fan-out across all outputs for tie-breaking
+  /// edges with identical critical-path weight.
+  size_t fan_out() const {
+    size_t total = 0;
+    for (const Node* o : outputs_)
+      total += o->out_edges().size();
+    return total;
+  }
+
   // There are three types of inputs.
   // 1) explicit deps, which show up as $in on the command line;
   // 2) implicit deps, which the target depends on implicitly (e.g. C headers),
@@ -414,6 +431,10 @@ struct DependencyScan {
         dyndep_loader_(state, disk_interface, explanations),
         explanations_(explanations) {}
 
+  /// Shuriken: Parallel batch pre-stat of all reachable nodes before
+  /// RecomputeDirty runs.
+  bool PreStatTargets(const std::vector<Node*>& targets, std::string* err);
+
   /// Update the |dirty_| state of the given nodes by transitively inspecting
   /// their input edges.
   /// Examine inputs, outputs, and command lines to judge whether an edge
@@ -464,6 +485,13 @@ struct DependencyScan {
     return dep_loader_.deps_log();
   }
 
+  void set_content_digest_log(shuriken::ContentDigestLog* log) {
+    content_digest_log_ = log;
+  }
+  shuriken::ContentDigestLog* content_digest_log() const {
+    return content_digest_log_;
+  }
+
   /// Load a dyndep file from the given node's path and update the
   /// build graph with the new information.  One overload accepts
   /// a caller-owned 'DyndepFile' object in which to store the
@@ -491,21 +519,23 @@ struct DependencyScan {
   ImplicitDepLoader dep_loader_;
   DyndepLoader dyndep_loader_;
   OptionalExplanations explanations_;
+  shuriken::ContentDigestLog* content_digest_log_ = nullptr;
 };
 
-// Implements a less comparison for edges by priority, where highest
-// priority is defined lexicographically first by largest critical
-// time, then lowest ID.
-//
-// Including ID means that wherever the critical path weights are the
-// same, the edges are executed in ascending ID order which was
-// historically how all tasks were scheduled.
+// Shuriken: Implements a less comparison for edges by priority, where highest
+// priority is defined lexicographically first by largest critical-path weight,
+// then largest downstream fan-out (unlocking maximum parallelism), then lowest ID.
 struct EdgePriorityLess {
   bool operator()(const Edge* e1, const Edge* e2) const {
     const int64_t cw1 = e1->critical_path_weight();
     const int64_t cw2 = e2->critical_path_weight();
     if (cw1 != cw2) {
       return cw1 < cw2;
+    }
+    const size_t fo1 = e1->fan_out();
+    const size_t fo2 = e2->fan_out();
+    if (fo1 != fo2) {
+      return fo1 < fo2;
     }
     return e1->id_ > e2->id_;
   }

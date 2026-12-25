@@ -39,6 +39,9 @@
 #include "graph.h"
 #include "jobserver.h"
 #include "metrics.h"
+#include "shuriken_cas.h"
+#include "shuriken_scheduler.h"
+#include "shuriken_trace.h"
 #include "state.h"
 #include "status.h"
 #include "util.h"
@@ -232,8 +235,7 @@ bool Plan::AddSubTarget(const Node* node, const Node* dependent, string* err,
 
   // If an entry in want_ does not already exist for edge, create an entry which
   // maps to kWantNothing, indicating that we do not want to build this entry itself.
-  pair<map<Edge*, Want>::iterator, bool> want_ins =
-    want_.insert(make_pair(edge, kWantNothing));
+  auto want_ins = want_.emplace(edge, kWantNothing);
   Want& want = want_ins.first->second;
 
   if (added_edges && want == kWantToFinish)
@@ -288,7 +290,7 @@ Edge* Plan::FindWork() {
   return work;
 }
 
-void Plan::ScheduleWork(map<Edge*, Want>::iterator want_e) {
+void Plan::ScheduleWork(WantMap::iterator want_e) {
   if (want_e->second == kWantToFinish) {
     // This edge has already been scheduled.  We can get here again if an edge
     // and one of its dependencies share an order-only input, or if a node
@@ -311,7 +313,7 @@ void Plan::ScheduleWork(map<Edge*, Want>::iterator want_e) {
 }
 
 bool Plan::EdgeFinished(Edge* edge, EdgeResult result, string* err) {
-  map<Edge*, Want>::iterator e = want_.find(edge);
+  WantMap::iterator e = want_.find(edge);
   assert(e != want_.end());
   bool directly_wanted = e->second != kWantNothing;
 
@@ -351,7 +353,7 @@ bool Plan::NodeFinished(Node* node, string* err) {
   // See if we we want any edges from this node.
   for (vector<Edge*>::const_iterator oe = node->out_edges().begin();
        oe != node->out_edges().end(); ++oe) {
-    map<Edge*, Want>::iterator want_e = want_.find(*oe);
+    WantMap::iterator want_e = want_.find(*oe);
     if (want_e == want_.end())
       continue;
 
@@ -362,7 +364,7 @@ bool Plan::NodeFinished(Node* node, string* err) {
   return true;
 }
 
-bool Plan::EdgeMaybeReady(map<Edge*, Want>::iterator want_e, string* err) {
+bool Plan::EdgeMaybeReady(WantMap::iterator want_e, string* err) {
   Edge* edge = want_e->first;
   if (edge->AllInputsReady()) {
     if (want_e->second != kWantNothing) {
@@ -396,7 +398,7 @@ bool Plan::CleanNode(DependencyScan* scan, Node* node,
     scan->RemoveExplanations(out_edge);
 
     // Don't process edges that we don't actually want.
-    map<Edge*, Want>::iterator want_e = want_.find(out_edge);
+    WantMap::iterator want_e = want_.find(out_edge);
     if (want_e == want_.end() || want_e->second == kWantNothing)
       continue;
 
@@ -439,7 +441,9 @@ bool Plan::CleanNode(DependencyScan* scan, Node* node,
             return false;
         }
 
-        want_e->second = kWantNothing;
+        want_e = want_.find(out_edge);
+        if (want_e != want_.end())
+          want_e->second = kWantNothing;
         --wanted_edges_;
         if (!out_edge->is_phony()) {
           --command_edges_;
@@ -474,7 +478,7 @@ bool Plan::AddInputTargets(const EdgeInputsRange& new_inputs,
 
   // See if any encountered edges are now ready.
   for (auto dep : inputs_walk) {
-    map<Edge*, Want>::iterator want_e = want_.find(dep);
+    WantMap::iterator want_e = want_.find(dep);
     if (want_e == want_.end())
       continue;
     if (!EdgeMaybeReady(want_e, err))
@@ -560,7 +564,7 @@ bool Plan::DyndepsLoaded(DependencyScan* scan,
     if (edge->outputs_ready())
       continue;
 
-    map<Edge*, Want>::iterator want_e = want_.find(edge);
+    WantMap::iterator want_e = want_.find(edge);
 
     // If the edge has not been encountered before then nothing already in the
     // plan depends on it so we do not need to consider the edge yet either.
@@ -590,7 +594,7 @@ bool Plan::DyndepsLoaded(DependencyScan* scan,
   for (Node* node : dyndep_nodes) {
     for (vector<Edge*>::const_iterator oe = node->out_edges().begin();
          oe != node->out_edges().end(); ++oe) {
-      map<Edge*, Want>::iterator want_e = want_.find(*oe);
+      WantMap::iterator want_e = want_.find(*oe);
       if (want_e == want_.end())
         continue;
       dyndep_walk.insert(want_e->first);
@@ -600,7 +604,7 @@ bool Plan::DyndepsLoaded(DependencyScan* scan,
   // See if any encountered edges are now ready.
   for (set<Edge*>::iterator wi = dyndep_walk.begin();
        wi != dyndep_walk.end(); ++wi) {
-    map<Edge*, Want>::iterator want_e = want_.find(*wi);
+    WantMap::iterator want_e = want_.find(*wi);
     if (want_e == want_.end())
       continue;
     if (!EdgeMaybeReady(want_e, err))
@@ -644,7 +648,7 @@ bool Plan::RefreshDyndepDependents(DependencyScan* scan,
     // information an output is now known to be dirty, so we want the edge.
     Edge* edge = n->in_edge();
     assert(edge && !edge->outputs_ready());
-    map<Edge*, Want>::iterator want_e = want_.find(edge);
+    WantMap::iterator want_e = want_.find(edge);
     assert(want_e != want_.end());
     if (want_e->second == kWantNothing) {
       want_e->second = kWantToStart;
@@ -659,7 +663,7 @@ void Plan::UnmarkDependents(const Node* node, set<Node*>* dependents) {
        oe != node->out_edges().end(); ++oe) {
     Edge* edge = *oe;
 
-    map<Edge*, Want>::iterator want_e = want_.find(edge);
+    WantMap::iterator want_e = want_.find(edge);
     if (want_e == want_.end())
       continue;
 
@@ -786,8 +790,7 @@ void Plan::ScheduleInitialEdges() {
   assert(ready_.empty());
   std::set<Pool*> pools;
 
-  for (std::map<Edge*, Plan::Want>::iterator it = want_.begin(),
-           end = want_.end(); it != end; ++it) {
+  for (WantMap::iterator it = want_.begin(), end = want_.end(); it != end; ++it) {
     Edge* edge = it->first;
     Plan::Want want = it->second;
     if (want == kWantToStart && edge->AllInputsReady()) {
@@ -817,7 +820,7 @@ void Plan::PrepareQueue() {
 
 void Plan::Dump() const {
   printf("pending: %d\n", (int)want_.size());
-  for (map<Edge*, Want>::const_iterator e = want_.begin(); e != want_.end(); ++e) {
+  for (WantMap::const_iterator e = want_.begin(); e != want_.end(); ++e) {
     if (e->second != kWantNothing)
       printf("want ");
     e->first->Dump();
@@ -877,6 +880,94 @@ void Builder::Cleanup() {
   string err;
   if (disk_interface_->Stat(lock_file_path_, &err) > 0)
     disk_interface_->RemoveFile(lock_file_path_);
+}
+
+bool Builder::PreStatTargets(const std::vector<Node*>& targets, string* err) {
+  if (!config_.parallel_stat)
+    return true;
+  return scan_.PreStatTargets(targets, err);
+}
+
+bool Builder::TryCacheHit(Edge* edge, bool* fatal_err, string* err) {
+  *fatal_err = false;
+  if (!action_cache_ || !action_cache_->enabled() || config_.dry_run)
+    return false;
+  if (!shuriken::LocalActionCache::IsEdgeCacheable(edge))
+    return false;
+
+  std::string cmd = edge->EvaluateCommand(true);
+  uint64_t cmd_hash = BuildLog::LogEntry::HashCommand(cmd);
+  shuriken::simd::Digest128 action_key;
+  std::string key_err;
+  if (!action_cache_->ComputeActionKey(edge, cmd_hash, content_digest_log_,
+                                       disk_interface_, &action_key, &key_err)) {
+    return false;
+  }
+
+  int64_t start_ms = GetTimeMillis() - start_time_millis_;
+  std::vector<std::string> restored_deps;
+  int64_t saved_ms = 0;
+  std::string restore_err;
+  if (!action_cache_->LookupAndRestore(edge, action_key, disk_interface_,
+                                       content_digest_log_, &restored_deps,
+                                       &saved_ms, &restore_err)) {
+    // Cache miss: remember action_key so FinishCommand can store on success.
+    pending_cache_keys_[edge] = action_key;
+    return false;
+  }
+
+  int64_t end_ms = GetTimeMillis() - start_time_millis_;
+  status_->BuildEdgeStarted(edge, start_ms);
+  status_->BuildEdgeFinished(edge, start_ms, end_ms, ExitSuccess, "");
+  if (tracer_)
+    tracer_->RecordEdge(edge, start_ms, end_ms, /*cache_hit=*/true);
+
+  TimeStamp record_mtime = 0;
+  for (Node* o : edge->outputs_) {
+    TimeStamp mt = disk_interface_->Stat(o->path(), err);
+    if (mt == -1) {
+      *fatal_err = true;
+      return false;
+    }
+    if (mt > record_mtime)
+      record_mtime = mt;
+  }
+
+  if (!plan_.EdgeFinished(edge, Plan::kEdgeSucceeded, err)) {
+    *fatal_err = true;
+    return false;
+  }
+
+  if (scan_.build_log()) {
+    if (!scan_.build_log()->RecordCommand(edge, static_cast<int>(start_ms),
+                                          static_cast<int>(end_ms),
+                                          record_mtime)) {
+      *err = string("Error writing to build log: ") + strerror(errno);
+      *fatal_err = true;
+      return false;
+    }
+  }
+
+  std::string deps_type = edge->GetBinding("deps");
+  if (!deps_type.empty() && !restored_deps.empty() && scan_.deps_log()) {
+    std::vector<Node*> dep_nodes;
+    dep_nodes.reserve(restored_deps.size());
+    for (const auto& dp : restored_deps)
+      dep_nodes.push_back(state_->GetNode(dp, 0));
+    for (Node* o : edge->outputs_) {
+      TimeStamp dm = disk_interface_->Stat(o->path(), err);
+      if (dm == -1) {
+        *fatal_err = true;
+        return false;
+      }
+      if (!scan_.deps_log()->RecordDeps(o, dm, dep_nodes)) {
+        *err = string("Error writing to deps log: ") + strerror(errno);
+        *fatal_err = true;
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 Node* Builder::AddTarget(const string& name, string* err) {
@@ -948,7 +1039,9 @@ ExitStatus Builder::Build(string* err) {
   while (plan_.more_to_do()) {
     // See if we can start any more commands.
     if (failures_allowed) {
-      size_t capacity = command_runner_->CanRunMore();
+      size_t capacity = shuriken::ApplyMemoryPressureCap(
+          command_runner_->CanRunMore(), pending_commands,
+          config_.min_free_mem_bytes);
       while (capacity > 0) {
         Edge* edge = plan_.FindWork();
         if (!edge)
@@ -956,6 +1049,19 @@ ExitStatus Builder::Build(string* err) {
 
         if (edge->GetBindingBool("generator")) {
           scan_.build_log()->Close();
+        }
+
+        // Shuriken: Attempt Local CAS Action Cache hit before spawning process.
+        if (!edge->is_phony()) {
+          bool cache_fatal = false;
+          if (TryCacheHit(edge, &cache_fatal, err)) {
+            continue;
+          }
+          if (cache_fatal) {
+            Cleanup();
+            status_->BuildFinished();
+            return ExitFailure;
+          }
         }
 
         if (!StartEdge(edge, err)) {
@@ -975,8 +1081,10 @@ ExitStatus Builder::Build(string* err) {
 
           --capacity;
 
-          // Re-evaluate capacity.
-          size_t current_capacity = command_runner_->CanRunMore();
+          // Re-evaluate capacity (including live memory pressure).
+          size_t current_capacity = shuriken::ApplyMemoryPressureCap(
+              command_runner_->CanRunMore(), pending_commands,
+              config_.min_free_mem_bytes);
           if (current_capacity < capacity)
             capacity = current_capacity;
         }
@@ -1155,40 +1263,48 @@ bool Builder::FinishCommand(BuildResult::CommandCompleted& result,
 
   status_->BuildEdgeFinished(edge, start_time_millis, end_time_millis,
                              result.status, result.output);
+  if (tracer_)
+    tracer_->RecordEdge(edge, start_time_millis, end_time_millis, /*cache_hit=*/false);
 
   // The rest of this function only applies to successful commands.
   if (!result.success()) {
+    pending_cache_keys_.erase(edge);
     return plan_.EdgeFinished(edge, Plan::kEdgeFailed, err);
   }
 
-  // Restat the edge outputs
+  // Restat the edge outputs (and Shuriken automatic content-hash early cutoff).
   TimeStamp record_mtime = 0;
   if (!config_.dry_run) {
     const bool restat = edge->GetBindingBool("restat");
     const bool generator = edge->GetBindingBool("generator");
+    const bool use_content_cutoff = (content_digest_log_ != nullptr);
     bool node_cleaned = false;
     record_mtime = edge->command_start_time_;
 
-    // restat and generator rules must restat the outputs after the build
-    // has finished. if record_mtime == 0, then there was an error while
-    // attempting to touch/stat the temp file when the edge started and
-    // we should fall back to recording the outputs' current mtime in the
-    // log.
-    if (record_mtime == 0 || restat || generator) {
+    if (record_mtime == 0 || restat || generator || use_content_cutoff) {
       // Index access used: iterators may be invalidated.
       const size_t size = edge->outputs_.size();
       for (size_t i = 0; i < size; ++i) {
-        TimeStamp new_mtime =
-            disk_interface_->Stat(edge->outputs_[i]->path(), err);
+        Node* out_node = edge->outputs_[i];
+        TimeStamp new_mtime = disk_interface_->Stat(out_node->path(), err);
         if (new_mtime == -1)
           return false;
         if (new_mtime > record_mtime)
           record_mtime = new_mtime;
-        if (edge->outputs_[i]->mtime() == new_mtime && restat) {
-          // The rule command did not change the output.  Propagate the clean
-          // state through the build graph.
-          // Note that this also applies to nonexistent outputs (mtime == 0).
-          if (!plan_.CleanNode(&scan_, edge->outputs_[i], err))
+
+        bool unchanged = (out_node->mtime() == new_mtime && restat);
+        if (!unchanged && use_content_cutoff && new_mtime > 0) {
+          shuriken::simd::Digest128 fresh;
+          bool changed = true;
+          if (content_digest_log_->GetOrComputeDigest(out_node->path(), new_mtime,
+                                                      &fresh, &changed) &&
+              !changed) {
+            unchanged = true;
+          }
+        }
+        if (unchanged) {
+          // Output content (or restat mtime) is identical; propagate early cutoff!
+          if (!plan_.CleanNode(&scan_, out_node, err))
             return false;
           node_cleaned = true;
         }
@@ -1229,6 +1345,25 @@ bool Builder::FinishCommand(BuildResult::CommandCompleted& result,
       }
     }
   }
+
+  // Shuriken: Store freshly built outputs & deps into Local CAS Action Cache.
+  if (action_cache_ && action_cache_->enabled() && !action_cache_->read_only() &&
+      !config_.dry_run) {
+    auto kit = pending_cache_keys_.find(edge);
+    if (kit != pending_cache_keys_.end()) {
+      shuriken::simd::Digest128 key = kit->second;
+      pending_cache_keys_.erase(kit);
+      std::vector<std::string> dep_paths;
+      dep_paths.reserve(deps_nodes.size());
+      for (const Node* dn : deps_nodes)
+        dep_paths.push_back(dn->path());
+      std::string store_err;
+      action_cache_->Store(edge, key, dep_paths,
+                           end_time_millis - start_time_millis,
+                           content_digest_log_, &store_err);
+    }
+  }
+
   return true;
 }
 

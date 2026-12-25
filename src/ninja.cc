@@ -52,6 +52,10 @@
 #include "manifest_parser.h"
 #include "metrics.h"
 #include "missing_deps.h"
+#include "shuriken_cas.h"
+#include "shuriken_scheduler.h"
+#include "shuriken_simd.h"
+#include "shuriken_trace.h"
 #include "state.h"
 #include "status.h"
 #include "util.h"
@@ -190,6 +194,9 @@ struct NinjaMain : public BuildLogUser {
   int ToolUrtle(const Options* options, int argc, char** argv);
   int ToolRules(const Options* options, int argc, char* argv[]);
   int ToolWinCodePage(const Options* options, int argc, char* argv[]);
+  int ToolAnalyze(const Options* options, int argc, char* argv[]);
+  int ToolCache(const Options* options, int argc, char* argv[]);
+  int ToolSimd(const Options* options, int argc, char* argv[]);
 
   /// Open the build log.
   /// @return false on error.
@@ -297,7 +304,15 @@ void Usage(const BuildConfig& config) {
 "  --jobserver-pool\n"
 "           setup a GNU jobserver pool of job slots matching the\n"
 "           current parallel job configuration. Ignored if -j1 is\n"
-"           specified explicitly, or if an existing pool is detected\n\n",
+"           specified explicitly, or if an existing pool is detected\n"
+"\n"
+"shuriken options:\n"
+"  --cache-dir DIR     enable local content-addressable action cache in DIR\n"
+"  --cache-readonly    read from action cache without storing new outputs\n"
+"  --content-hash      enable content-hash early cutoff (.shuriken_digest)\n"
+"  --mem-limit MB      keep at least MB of RAM free by throttling concurrency\n"
+"  --trace FILE        write Chrome/Perfetto JSON build trace to FILE\n"
+"  --no-parallel-stat  disable parallel batch pre-statting of target graph\n\n",
           kNinjaVersion, config.parallelism);
 }
 
@@ -1381,12 +1396,104 @@ int NinjaMain::ToolUrtle(const Options* options, int argc, char** argv) {
   return 0;
 }
 
+int NinjaMain::ToolAnalyze(const Options* options, int argc, char* argv[]) {
+  size_t top_n = 15;
+  if (argc >= 1) {
+    char* end = nullptr;
+    long v = strtol(argv[0], &end, 10);
+    if (end && *end == '\0' && v > 0) {
+      top_n = static_cast<size_t>(v);
+    }
+  }
+  shuriken::BuildAnalysisReport report =
+      shuriken::AnalyzeBuild(build_log_, state_, top_n);
+  shuriken::PrintBuildAnalysis(report);
+  return 0;
+}
+
+int NinjaMain::ToolCache(const Options* options, int argc, char* argv[]) {
+  std::string cache_dir = config_.cache_dir;
+  if (cache_dir.empty()) {
+    const char* env_dir = getenv("SHURIKEN_CACHE_DIR");
+    if (env_dir && *env_dir) cache_dir = env_dir;
+  }
+  std::string subcmd = (argc >= 1) ? argv[0] : "stats";
+  if (argc >= 2 && (subcmd == "stats" || subcmd == "clear")) {
+    cache_dir = argv[1];
+  } else if (argc >= 3 && subcmd == "gc") {
+    cache_dir = argv[2];
+  }
+  if (cache_dir.empty()) {
+    Error("no cache directory specified (pass --cache-dir DIR or set SHURIKEN_CACHE_DIR)");
+    return 1;
+  }
+  shuriken::LocalActionCache cache(cache_dir, /*read_only=*/false);
+  if (subcmd == "stats") {
+    auto s = cache.InspectDiskStats();
+    printf("Shuriken Local Action Cache: %s\n", cache_dir.c_str());
+    printf("  Actions: %llu\n", static_cast<unsigned long long>(s.disk_action_count));
+    printf("  Blobs:   %llu\n", static_cast<unsigned long long>(s.disk_blob_count));
+    printf("  Size:    %.2f MiB (%llu bytes)\n",
+           static_cast<double>(s.disk_total_bytes) / (1024.0 * 1024.0),
+           static_cast<unsigned long long>(s.disk_total_bytes));
+    return 0;
+  } else if (subcmd == "gc") {
+    uint64_t max_mb = 1024;
+    if (argc >= 2) {
+      char* end = nullptr;
+      unsigned long long v = strtoull(argv[1], &end, 10);
+      if (end && *end == '\0') max_mb = static_cast<uint64_t>(v);
+    }
+    uint64_t evicted = 0, freed = 0;
+    std::string err;
+    if (!cache.GarbageCollect(max_mb * 1024ULL * 1024ULL, &evicted, &freed, &err)) {
+      Error("cache gc failed: %s", err.c_str());
+      return 1;
+    }
+    printf("Shuriken cache GC: evicted %llu files, freed %.2f MiB\n",
+           static_cast<unsigned long long>(evicted),
+           static_cast<double>(freed) / (1024.0 * 1024.0));
+    return 0;
+  } else if (subcmd == "clear") {
+    uint64_t removed = 0;
+    std::string err;
+    if (!cache.Clear(&removed, &err)) {
+      Error("cache clear failed: %s", err.c_str());
+      return 1;
+    }
+    printf("Shuriken cache cleared: removed %llu files\n",
+           static_cast<unsigned long long>(removed));
+    return 0;
+  } else {
+    Error("unknown cache subcommand '%s' (expected stats, gc [max_mb], or clear)",
+          subcmd.c_str());
+    return 1;
+  }
+}
+
+int NinjaMain::ToolSimd(const Options* options, int argc, char* argv[]) {
+  auto mem = shuriken::QuerySystemMemory();
+  printf("Shuriken %s\n", kNinjaVersion);
+  printf("  Active SIMD tier: %s\n", shuriken::simd::ActiveIsaName());
+  printf("  Logical CPUs:     %d\n", GetProcessorCount());
+  if (mem.valid) {
+    printf("  System RAM:       %.2f GiB available / %.2f GiB total\n",
+           static_cast<double>(mem.available_bytes) / (1024.0 * 1024.0 * 1024.0),
+           static_cast<double>(mem.total_bytes) / (1024.0 * 1024.0 * 1024.0));
+  }
+  return 0;
+}
+
 /// Find the function to execute for \a tool_name and return it via \a func.
 /// Returns a Tool, or NULL if Ninja should exit.
 const Tool* ChooseTool(const string& tool_name) {
   static const Tool kTools[] = {
+    { "analyze", "analyze build times, parallelism, and critical path",
+      Tool::RUN_AFTER_LOGS, &NinjaMain::ToolAnalyze },
     { "browse", "browse dependency graph in a web browser",
       Tool::RUN_AFTER_LOAD, &NinjaMain::ToolBrowse },
+    { "cache", "inspect, gc, or clear the Shuriken local action cache",
+      Tool::RUN_AFTER_FLAGS, &NinjaMain::ToolCache },
 #ifdef _WIN32
     { "msvc", "build helper for MSVC cl.exe (DEPRECATED)",
       Tool::RUN_AFTER_FLAGS, &NinjaMain::ToolMSVC },
@@ -1420,6 +1527,8 @@ const Tool* ChooseTool(const string& tool_name) {
       Tool::RUN_AFTER_FLAGS, &NinjaMain::ToolRestat },
     { "rules",  "list all rules",
       Tool::RUN_AFTER_LOAD, &NinjaMain::ToolRules },
+    { "simd", "print active SIMD ISA tier and host system diagnostics",
+      Tool::RUN_AFTER_FLAGS, &NinjaMain::ToolSimd },
     { "cleandead",  "clean built files that are no longer produced by the manifest",
       Tool::RUN_AFTER_LOGS, &NinjaMain::ToolCleanDead },
     { "urtle", NULL,
@@ -1766,6 +1875,42 @@ ExitStatus NinjaMain::RunBuild(int argc, char** argv, Status* status) {
     builder.SetJobserverClient(jobserver_state.TakeClient());
   }
 
+  // Shuriken: Content-digest log (.shuriken_digest), Local Action Cache, and Tracer.
+  shuriken::ContentDigestLog digest_log;
+  std::string digest_log_path = ".shuriken_digest";
+  if (!build_dir_.empty())
+    digest_log_path = build_dir_ + "/" + digest_log_path;
+  if (config_.content_hash_cutoff) {
+    std::string dl_err;
+    if (!digest_log.Load(digest_log_path, &dl_err) && !dl_err.empty()) {
+      Warning("loading digest log %s: %s", digest_log_path.c_str(), dl_err.c_str());
+    }
+    builder.SetContentDigestLog(&digest_log);
+  }
+
+  shuriken::LocalActionCache action_cache(config_.cache_dir, config_.cache_readonly);
+  if (action_cache.enabled()) {
+    builder.SetActionCache(&action_cache);
+  }
+
+  shuriken::BuildTracer tracer(config_.trace_file);
+  if (tracer.enabled()) {
+    builder.SetTracer(&tracer);
+  }
+
+  // Shuriken: Parallel batch pre-stat of all reachable nodes before serial DAG scan.
+  if (config_.parallel_stat && !targets.empty()) {
+    int64_t ps_start = GetTimeMillis() - start_time_millis_;
+    if (!builder.PreStatTargets(targets, &err)) {
+      status->Error("%s", err.c_str());
+      return ExitFailure;
+    }
+    if (tracer.enabled()) {
+      int64_t ps_end = GetTimeMillis() - start_time_millis_;
+      tracer.RecordPhase("shuriken:pre-stat", ps_start, ps_end);
+    }
+  }
+
   for (size_t i = 0; i < targets.size(); ++i) {
     if (!builder.AddTarget(targets[i], &err)) {
       if (!err.empty()) {
@@ -1781,7 +1926,23 @@ ExitStatus NinjaMain::RunBuild(int argc, char** argv, Status* status) {
   // Make sure restat rules do not see stale timestamps.
   disk_interface_.AllowStatCache(false);
 
+  auto finalize_shuriken = [&]() {
+    if (config_.content_hash_cutoff && !config_.dry_run && digest_log.dirty()) {
+      std::string dl_err;
+      if (!digest_log.Save(digest_log_path, &dl_err)) {
+        Warning("saving digest log %s: %s", digest_log_path.c_str(), dl_err.c_str());
+      }
+    }
+    if (tracer.enabled()) {
+      std::string tr_err;
+      if (!tracer.Flush(&tr_err)) {
+        Warning("writing trace %s: %s", config_.trace_file.c_str(), tr_err.c_str());
+      }
+    }
+  };
+
   if (builder.AlreadyUpToDate()) {
+    finalize_shuriken();
     if (config_.verbosity != BuildConfig::NO_STATUS_UPDATE) {
       status->Info("no work to do.");
     }
@@ -1789,6 +1950,15 @@ ExitStatus NinjaMain::RunBuild(int argc, char** argv, Status* status) {
   }
 
   ExitStatus exit_status = builder.Build(&err);
+  finalize_shuriken();
+  if (action_cache.enabled() && config_.verbosity >= BuildConfig::VERBOSE) {
+    auto s = action_cache.SessionStats();
+    status->Info("shuriken cache: %llu hits, %llu misses, %llu stores (saved %lld ms)",
+                 static_cast<unsigned long long>(s.session_hits),
+                 static_cast<unsigned long long>(s.session_misses),
+                 static_cast<unsigned long long>(s.session_stores),
+                 static_cast<long long>(s.session_time_saved_ms));
+  }
   if (exit_status != ExitSuccess) {
     status->Info("build stopped: %s.", err.c_str());
     if (err.find("interrupted by user") != string::npos) {
@@ -1845,11 +2015,34 @@ int ReadFlags(int* argc, char*** argv,
               Options* options, BuildConfig* config) {
   DeferGuessParallelism deferGuessParallelism(config);
 
+  // Shuriken environment defaults (overridable by CLI flags).
+  if (const char* env_cache = getenv("SHURIKEN_CACHE_DIR"); env_cache && *env_cache) {
+    config->cache_dir = env_cache;
+  }
+  if (const char* env_ch = getenv("SHURIKEN_CONTENT_HASH");
+      env_ch && (strcmp(env_ch, "1") == 0 || strcmp(env_ch, "true") == 0)) {
+    config->content_hash_cutoff = true;
+  }
+  if (const char* env_mem = getenv("SHURIKEN_MEM_LIMIT_MB"); env_mem && *env_mem) {
+    char* end = nullptr;
+    unsigned long long mb = strtoull(env_mem, &end, 10);
+    if (end && *end == '\0') config->min_free_mem_bytes = mb * 1024ULL * 1024ULL;
+  }
+  if (const char* env_trace = getenv("SHURIKEN_TRACE"); env_trace && *env_trace) {
+    config->trace_file = env_trace;
+  }
+
   enum {
     OPT_VERSION = 1,
     OPT_QUIET = 2,
     OPT_STATUS = 3,
     OPT_JOBSERVER_POOL = 4,
+    OPT_CACHE_DIR = 5,
+    OPT_CACHE_READONLY = 6,
+    OPT_CONTENT_HASH = 7,
+    OPT_MEM_LIMIT = 8,
+    OPT_TRACE = 9,
+    OPT_NO_PARALLEL_STAT = 10,
   };
   const option kLongOptions[] = {
     { "help", no_argument, NULL, 'h' },
@@ -1858,6 +2051,12 @@ int ReadFlags(int* argc, char*** argv,
     { "quiet", no_argument, NULL, OPT_QUIET },
     { "status", required_argument, NULL, OPT_STATUS },
     { "jobserver-pool", no_argument, NULL, OPT_JOBSERVER_POOL },
+    { "cache-dir", required_argument, NULL, OPT_CACHE_DIR },
+    { "cache-readonly", no_argument, NULL, OPT_CACHE_READONLY },
+    { "content-hash", no_argument, NULL, OPT_CONTENT_HASH },
+    { "mem-limit", required_argument, NULL, OPT_MEM_LIMIT },
+    { "trace", required_argument, NULL, OPT_TRACE },
+    { "no-parallel-stat", no_argument, NULL, OPT_NO_PARALLEL_STAT },
     { NULL, 0, NULL, 0 }
   };
 
@@ -1937,6 +2136,29 @@ int ReadFlags(int* argc, char*** argv,
         return 0;
       case OPT_JOBSERVER_POOL:
         config->jobserver_pool = true;
+        break;
+      case OPT_CACHE_DIR:
+        config->cache_dir = optarg;
+        break;
+      case OPT_CACHE_READONLY:
+        config->cache_readonly = true;
+        break;
+      case OPT_CONTENT_HASH:
+        config->content_hash_cutoff = true;
+        break;
+      case OPT_MEM_LIMIT: {
+        char* end = nullptr;
+        unsigned long long mb = strtoull(optarg, &end, 10);
+        if (!end || *end != '\0')
+          Fatal("invalid --mem-limit parameter (expected integer MB)");
+        config->min_free_mem_bytes = mb * 1024ULL * 1024ULL;
+        break;
+      }
+      case OPT_TRACE:
+        config->trace_file = optarg;
+        break;
+      case OPT_NO_PARALLEL_STAT:
+        config->parallel_stat = false;
         break;
       case 'h':
       default:

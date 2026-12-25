@@ -153,7 +153,6 @@ void DepsLog::Close() {
 
 LoadStatus DepsLog::Load(const string& path, State* state, string* err) {
   METRIC_RECORD(".ninja_deps load");
-  char buf[kMaxRecordSize + 1];
   FILE* f = fopen(path.c_str(), "rb");
   if (!f) {
     if (errno == ENOENT)
@@ -162,17 +161,42 @@ LoadStatus DepsLog::Load(const string& path, State* state, string* err) {
     return LOAD_ERROR;
   }
 
-  bool valid_header = fread(buf, kFileSignatureSize, 1, f) == 1 &&
-                      !memcmp(buf, kFileSignature, kFileSignatureSize);
+  // Shuriken: bulk-read the entire .ninja_deps file in one pass instead of
+  // issuing two fread() calls per record (100k+ syscalls on large graphs).
+  if (fseek(f, 0, SEEK_END) != 0) {
+    *err = strerror(errno);
+    fclose(f);
+    return LOAD_ERROR;
+  }
+  long file_len = ftell(f);
+  if (file_len < 0) {
+    *err = strerror(errno);
+    fclose(f);
+    return LOAD_ERROR;
+  }
+  if (fseek(f, 0, SEEK_SET) != 0) {
+    *err = strerror(errno);
+    fclose(f);
+    return LOAD_ERROR;
+  }
+
+  std::string file_buf(static_cast<size_t>(file_len), '\0');
+  if (file_len > 0 && fread(file_buf.data(), 1, file_buf.size(), f) != file_buf.size()) {
+    *err = strerror(ferror(f) ? ferror(f) : errno);
+    fclose(f);
+    return LOAD_ERROR;
+  }
+
+  bool valid_header =
+      file_buf.size() >= kFileSignatureSize + 4 &&
+      memcmp(file_buf.data(), kFileSignature, kFileSignatureSize) == 0;
 
   int32_t version = 0;
-  bool valid_version =
-      fread(&version, 4, 1, f) == 1 && version == kCurrentVersion;
+  if (valid_header) {
+    memcpy(&version, file_buf.data() + kFileSignatureSize, 4);
+  }
+  bool valid_version = valid_header && version == kCurrentVersion;
 
-  // Note: For version differences, this should migrate to the new format.
-  // But the v1 format could sometimes (rarely) end up with invalid data, so
-  // don't migrate v1 to v3 to force a rebuild. (v2 only existed for a few days,
-  // and there was no release with it, so pretend that it never happened.)
   if (!valid_header || !valid_version) {
     if (version == 1)
       *err = "deps log version change; rebuilding";
@@ -180,60 +204,56 @@ LoadStatus DepsLog::Load(const string& path, State* state, string* err) {
       *err = "bad deps log signature or version; starting over";
     fclose(f);
     platformAwareUnlink(path.c_str());
-    // Don't report this as a failure.  An empty deps log will cause
-    // us to rebuild the outputs anyway.
     return LOAD_SUCCESS;
   }
 
-  long offset = ftell(f);
+  size_t pos = kFileSignatureSize + 4;
+  const size_t total_len = file_buf.size();
+  const char* base = file_buf.data();
+  long offset = static_cast<long>(pos);
   bool read_failed = false;
   int unique_dep_record_count = 0;
   int total_dep_record_count = 0;
-  for (;;) {
-    unsigned size;
-    if (fread(&size, sizeof(size), 1, f) < 1) {
-      if (!feof(f))
-        read_failed = true;
-      break;
-    }
-    bool is_deps = (size >> 31) != 0;
-    size = size & 0x7FFFFFFF;
-
-    if (size > kMaxRecordSize || fread(buf, size, 1, f) < 1) {
+  while (pos < total_len) {
+    if (total_len - pos < sizeof(unsigned)) {
       read_failed = true;
       break;
     }
+    unsigned size = 0;
+    memcpy(&size, base + pos, sizeof(size));
+    pos += sizeof(size);
+
+    bool is_deps = (size >> 31) != 0;
+    size = size & 0x7FFFFFFF;
+
+    if (size > kMaxRecordSize || total_len - pos < size) {
+      read_failed = true;
+      break;
+    }
+    const char* rec = base + pos;
+    pos += size;
 
     if (is_deps) {
-      if ((size % 4) != 0) {
+      if ((size % 4) != 0 || size < 4 * 3) {
         read_failed = true;
         break;
       }
-      // A deps record stores out_id and a 64-bit mtime (three 4-byte words)
-      // ahead of the dependency ids, so the smallest valid one is 12 bytes.
-      // A shorter record (truncated write or crafted file) made deps_count
-      // below go negative, which new Node*[] turned into a huge allocation.
-      if (size < 4 * 3) {
-        read_failed = true;
-        break;
-      }
-      int* deps_data = reinterpret_cast<int*>(buf);
-      int out_id = deps_data[0];
-      // A truncated or concurrent write can leave a deps record whose
-      // out_id was never assigned a path. Truncate here; storing it
-      // made Recompact index nodes_ out of bounds.
+      int out_id = 0;
+      unsigned int mtime_lo = 0, mtime_hi = 0;
+      memcpy(&out_id, rec, 4);
+      memcpy(&mtime_lo, rec + 4, 4);
+      memcpy(&mtime_hi, rec + 8, 4);
       if (out_id < 0 || out_id >= (int)nodes_.size() || !nodes_[out_id]) {
         read_failed = true;
         break;
       }
-      TimeStamp mtime;
-      mtime = (TimeStamp)(((uint64_t)(unsigned int)deps_data[2] << 32) |
-                          (uint64_t)(unsigned int)deps_data[1]);
-      deps_data += 3;
+      TimeStamp mtime = (TimeStamp)(((uint64_t)mtime_hi << 32) | (uint64_t)mtime_lo);
+      const char* dep_ids_raw = rec + 12;
       int deps_count = (size / 4) - 3;
 
       for (int i = 0; i < deps_count; ++i) {
-        int node_id = deps_data[i];
+        int node_id = 0;
+        memcpy(&node_id, dep_ids_raw + i * 4, 4);
         if (node_id < 0 || node_id >= (int)nodes_.size() || !nodes_[node_id]) {
           read_failed = true;
           break;
@@ -244,7 +264,9 @@ LoadStatus DepsLog::Load(const string& path, State* state, string* err) {
 
       Deps* deps = new Deps(mtime, deps_count);
       for (int i = 0; i < deps_count; ++i) {
-        deps->nodes[i] = nodes_[deps_data[i]];
+        int node_id = 0;
+        memcpy(&node_id, dep_ids_raw + i * 4, 4);
+        deps->nodes[i] = nodes_[node_id];
       }
 
       total_dep_record_count++;
@@ -256,25 +278,14 @@ LoadStatus DepsLog::Load(const string& path, State* state, string* err) {
         read_failed = true;
         break;
       }
-      // There can be up to 3 bytes of padding. Keep at least one byte so an
-      // all-zero (truncated or crafted) record cannot walk path_size below the
-      // start of buf and read out of bounds.
-      if (path_size > 1 && buf[path_size - 1] == '\0') --path_size;
-      if (path_size > 1 && buf[path_size - 1] == '\0') --path_size;
-      if (path_size > 1 && buf[path_size - 1] == '\0') --path_size;
-      StringPiece subpath(buf, path_size);
-      // It is not necessary to pass in a correct slash_bits here. It will
-      // either be a Node that's in the manifest (in which case it will already
-      // have a correct slash_bits that GetNode will look up), or it is an
-      // implicit dependency from a .d which does not affect the build command
-      // (and so need not have its slashes maintained).
+      if (path_size > 1 && rec[path_size - 1] == '\0') --path_size;
+      if (path_size > 1 && rec[path_size - 1] == '\0') --path_size;
+      if (path_size > 1 && rec[path_size - 1] == '\0') --path_size;
+      StringPiece subpath(rec, path_size);
       Node* node = state->GetNode(subpath, 0);
 
-      // Check that the expected index matches the actual index. This can only
-      // happen if two ninja processes write to the same deps log concurrently.
-      // (This uses unary complement to make the checksum look less like a
-      // dependency record entry.)
-      unsigned checksum = *reinterpret_cast<unsigned*>(buf + size - 4);
+      unsigned checksum = 0;
+      memcpy(&checksum, rec + size - 4, 4);
       int expected_id = ~checksum;
       int id = static_cast<int>(nodes_.size());
       if (id != expected_id || node->id() >= 0) {
