@@ -34,6 +34,9 @@ bool Parser::Load(const string& filename, string* err, Lexer* parent) {
     return false;
   }
 
+  if (loaded_files_)
+    loaded_files_->push_back(filename);
+
   return Parse(filename, contents, err);
 }
 

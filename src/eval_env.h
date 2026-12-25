@@ -24,6 +24,7 @@
 #include "string_piece_util.h"
 
 struct Rule;
+namespace shuriken { struct GraphCacheSerializer; }
 
 /// An interface for a scope for variable (e.g. "$foo") lookups.
 struct Env {
@@ -54,6 +55,7 @@ struct EvalString {
   std::string Serialize() const;
 
 private:
+  friend struct shuriken::GraphCacheSerializer;
   enum TokenType { RAW, SPECIAL };
   typedef std::vector<std::pair<std::string, TokenType> > TokenList;
   TokenList parsed_;
@@ -84,6 +86,7 @@ struct Rule {
  private:
   // Allow the parsers to reach into this object and fill out its fields.
   friend struct ManifestParser;
+  friend struct shuriken::GraphCacheSerializer;
 
   std::string name_;
   typedef std::map<std::string, EvalString, StringPieceLess> Bindings;
@@ -117,6 +120,7 @@ struct BindingEnv : public Env {
                                  Env* env);
 
 private:
+  friend struct shuriken::GraphCacheSerializer;
   std::map<std::string, std::string, StringPieceLess> bindings_;
   std::map<std::string, std::unique_ptr<const Rule>, StringPieceLess> rules_;
   BindingEnv* parent_;

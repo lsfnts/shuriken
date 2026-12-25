@@ -57,18 +57,61 @@ struct BuildAnalysisReport {
     int64_t start_ms = 0;
     int64_t end_ms = 0;
   };
+  struct RuleStats {
+    std::string rule_name;
+    size_t count = 0;
+    int64_t total_ms = 0;
+    int64_t p50_ms = 0;
+    int64_t p95_ms = 0;
+    int64_t max_ms = 0;
+  };
+  std::vector<RuleStats> rule_stats;
   std::vector<SlowTarget> slowest_targets;
   std::vector<SlowTarget> critical_path;
   int64_t critical_path_ms = 0;
 };
 
 /// Compute build analytics (wall time, CPU time, parallelism efficiency,
-/// slowest targets, and critical path chain) from a loaded BuildLog + State.
+/// per-rule latency percentiles, slowest targets, and critical path chain)
+/// from a loaded BuildLog + State.
 BuildAnalysisReport AnalyzeBuild(const BuildLog& build_log, const State& state,
                                  size_t top_n = 15);
 
 /// Print formatted human-readable build analytics to stdout.
 void PrintBuildAnalysis(const BuildAnalysisReport& report);
+
+/// Structural build graph audit report (-t audit).
+struct BuildAuditReport {
+  size_t total_nodes = 0;
+  size_t total_edges = 0;
+  size_t command_edges = 0;
+  size_t phony_edges = 0;
+  size_t longest_chain_edges = 0;
+  double amdahls_parallelism_ceiling = 0.0;
+
+  struct FanOutHotspot {
+    std::string node_path;
+    std::string rule_name;
+    size_t fan_out = 0;
+    bool has_restat = false;
+  };
+  std::vector<FanOutHotspot> top_fanout_nodes;
+  std::vector<FanOutHotspot> missing_restat_candidates;
+
+  struct PoolUsage {
+    std::string pool_name;
+    int depth = 0;
+    size_t edge_count = 0;
+  };
+  std::vector<PoolUsage> pool_usage;
+};
+
+/// Audit the parsed build graph for Amdahl's Law parallelism ceiling,
+/// high-fan-out bottleneck nodes, missing restat=1 opportunities, and pool hotspots.
+BuildAuditReport AuditBuildGraph(const State& state, size_t top_n = 15);
+
+/// Print formatted human-readable build graph audit to stdout.
+void PrintBuildAudit(const BuildAuditReport& report);
 
 }  // namespace shuriken
 

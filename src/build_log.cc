@@ -223,6 +223,26 @@ LoadStatus BuildLog::Load(const std::string& path, std::string* err) {
   int unique_entry_count = 0;
   int total_entry_count = 0;
 
+  // Shuriken: pre-reserve entries_ using file size + SIMD newline scan on the
+  // first chunk to eliminate hash-table rehashes on large .ninja_log files.
+  if (fseek(file, 0, SEEK_END) == 0) {
+    long fsz = ftell(file);
+    fseek(file, 0, SEEK_SET);
+    if (fsz > 4096) {
+      char sample[16384];
+      size_t n = fread(sample, 1, sizeof(sample), file);
+      fseek(file, 0, SEEK_SET);
+      size_t sample_lines = shuriken::simd::CountByte(sample, n, '\n');
+      if (sample_lines > 0 && n > 0) {
+        size_t est_lines = static_cast<size_t>(
+            (static_cast<double>(fsz) / static_cast<double>(n)) *
+            static_cast<double>(sample_lines));
+        if (est_lines > 64)
+          entries_.reserve(static_cast<uint32_t>(est_lines));
+      }
+    }
+  }
+
   LineReader reader(file);
   char* line_start = 0;
   char* line_end = 0;

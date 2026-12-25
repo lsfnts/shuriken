@@ -16,6 +16,7 @@
 #define NINJA_PARSER_H_
 
 #include <string>
+#include <vector>
 
 #include "lexer.h"
 
@@ -31,6 +32,9 @@ struct Parser {
   /// Load and parse a file.
   bool Load(const std::string& filename, std::string* err, Lexer* parent = NULL);
 
+  /// Shuriken: optional sink to record every manifest file loaded (for --graph-cache).
+  void SetLoadedFilesSink(std::vector<std::string>* sink) { loaded_files_ = sink; }
+
 protected:
   /// If the next token is not \a expected, produce an error string
   /// saying "expected foo, got bar".
@@ -39,6 +43,7 @@ protected:
   State* state_;
   FileReader* file_reader_;
   Lexer lexer_;
+  std::vector<std::string>* loaded_files_ = nullptr;
 
 private:
   /// Parse a file, given its contents as a string.

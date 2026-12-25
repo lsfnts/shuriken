@@ -61,6 +61,16 @@ bool IsFastCanonicalRelativePathScalar(const char* path, size_t len) noexcept;
 const char* FindByte(const char* data, size_t len, char needle) noexcept;
 const char* FindByteScalar(const char* data, size_t len, char needle) noexcept;
 
+/// SIMD byte counting (popcount over 32/64-byte lanes for instant line-count pre-reservation).
+size_t CountByte(const char* data, size_t len, char needle) noexcept;
+size_t CountByteScalar(const char* data, size_t len, char needle) noexcept;
+
+/// SIMD simultaneous 4-delimiter search (finds earliest occurrence of c0, c1, c2, or c3).
+const char* FindAnyByte4(const char* data, size_t len,
+                         char c0, char c1, char c2, char c3) noexcept;
+const char* FindAnyByte4Scalar(const char* data, size_t len,
+                               char c0, char c1, char c2, char c3) noexcept;
+
 /// High-throughput 128-bit content hash for early-cutoff & CAS action caching.
 /// Uses SIMD-accelerated 4-way stripe folding for large buffers (>256B) and
 /// rapidhash-style avalanche mixing for small buffers, producing deterministic

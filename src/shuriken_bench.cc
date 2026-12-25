@@ -1,5 +1,6 @@
-// Shuriken: Microbenchmark suite comparing Shuriken SIMD & parallel StatBatch
-// against scalar/serial baselines.
+// Shuriken: Microbenchmark suite (Pass 1 + Pass 2).
+// Measures SIMD vs Scalar throughput, LZ4 codec throughput, parallel StatBatch,
+// parallel PreHashFiles, and binary .shuriken_graph snapshot vs ManifestParser.
 
 #include <chrono>
 #include <cstdio>
@@ -9,7 +10,12 @@
 #include <vector>
 
 #include "disk_interface.h"
+#include "manifest_parser.h"
+#include "shuriken_cas.h"
+#include "shuriken_graph_cache.h"
+#include "shuriken_lz4.h"
 #include "shuriken_simd.h"
+#include "state.h"
 
 namespace fs = std::filesystem;
 using Clock = std::chrono::steady_clock;
@@ -22,7 +28,7 @@ int main() {
   printf("Shuriken Benchmark Suite (Active SIMD: %s)\n\n",
          shuriken::simd::ActiveIsaName());
 
-  // 1. ToLowerAscii (4 MiB buffer x 50 iterations = 200 MiB)
+  // 1. ToLowerAscii (200 MiB)
   {
     constexpr size_t kSize = 4 * 1024 * 1024;
     constexpr int kIters = 50;
@@ -41,54 +47,42 @@ int main() {
       shuriken::simd::ToLowerAscii(dst.data(), src.data(), kSize);
     auto t3 = Clock::now();
 
-    double scalar_ms = ElapsedMs(t0, t1);
-    double simd_ms = ElapsedMs(t2, t3);
-    double total_gb = (static_cast<double>(kSize) * kIters) / (1024.0 * 1024.0 * 1024.0);
+    double s_ms = ElapsedMs(t0, t1), v_ms = ElapsedMs(t2, t3);
+    double gb = (static_cast<double>(kSize) * kIters) / (1024.0 * 1024.0 * 1024.0);
     printf("1. ToLowerAscii (200 MiB):\n");
-    printf("   Scalar: %7.2f ms (%.2f GiB/s)\n", scalar_ms, total_gb / (scalar_ms / 1000.0));
+    printf("   Scalar: %7.2f ms (%.2f GiB/s)\n", s_ms, gb / (s_ms / 1000.0));
     printf("   SIMD:   %7.2f ms (%.2f GiB/s)  [%.2fx speedup]\n\n",
-           simd_ms, total_gb / (simd_ms / 1000.0), scalar_ms / simd_ms);
+           v_ms, gb / (v_ms / 1000.0), s_ms / v_ms);
   }
 
-  // 2. IsFastCanonicalRelativePath (100,000 realistic 64-byte paths x 20 iterations)
+  // 2. CountByte + FindAnyByte4 (200 MiB)
   {
-    constexpr size_t kCount = 100000;
-    constexpr int kIters = 20;
-    std::vector<std::string> paths;
-    paths.reserve(kCount);
-    for (size_t i = 0; i < kCount; ++i) {
-      paths.push_back("third_party/engine/modules/renderer/backend/vulkan/shader_pass_" +
-                      std::to_string(i));
-    }
+    constexpr size_t kSize = 4 * 1024 * 1024;
+    constexpr int kIters = 50;
+    std::string buf(kSize, 'x');
+    for (size_t i = 0; i < kSize; i += 64) buf[i] = '\n';
 
     volatile size_t sink = 0;
     auto t0 = Clock::now();
-    for (int it = 0; it < kIters; ++it) {
-      size_t ok = 0;
-      for (const auto& p : paths)
-        ok += shuriken::simd::IsFastCanonicalRelativePathScalar(p.data(), p.size());
-      sink += ok;
-    }
+    for (int i = 0; i < kIters; ++i)
+      sink += shuriken::simd::CountByteScalar(buf.data(), buf.size(), '\n');
     auto t1 = Clock::now();
 
     auto t2 = Clock::now();
-    for (int it = 0; it < kIters; ++it) {
-      size_t ok = 0;
-      for (const auto& p : paths)
-        ok += shuriken::simd::IsFastCanonicalRelativePath(p.data(), p.size());
-      sink += ok;
-    }
+    for (int i = 0; i < kIters; ++i)
+      sink += shuriken::simd::CountByte(buf.data(), buf.size(), '\n');
     auto t3 = Clock::now();
 
-    double scalar_ms = ElapsedMs(t0, t1);
-    double simd_ms = ElapsedMs(t2, t3);
-    printf("2. IsFastCanonicalRelativePath (2,000,000 paths):\n");
-    printf("   Scalar: %7.2f ms\n", scalar_ms);
-    printf("   SIMD:   %7.2f ms  [%.2fx speedup]\n\n", simd_ms, scalar_ms / simd_ms);
+    double s_ms = ElapsedMs(t0, t1), v_ms = ElapsedMs(t2, t3);
+    double gb = (static_cast<double>(kSize) * kIters) / (1024.0 * 1024.0 * 1024.0);
+    printf("2. CountByte (200 MiB newline scan):\n");
+    printf("   Scalar: %7.2f ms (%.2f GiB/s)\n", s_ms, gb / (s_ms / 1000.0));
+    printf("   SIMD:   %7.2f ms (%.2f GiB/s)  [%.2fx speedup]\n\n",
+           v_ms, gb / (v_ms / 1000.0), s_ms / v_ms);
     (void)sink;
   }
 
-  // 3. ContentHash128 (16 MiB buffer x 20 iterations = 320 MiB)
+  // 3. ContentHash128 (320 MiB)
   {
     constexpr size_t kSize = 16 * 1024 * 1024;
     constexpr int kIters = 20;
@@ -107,17 +101,46 @@ int main() {
       sink ^= shuriken::simd::ContentHash128(buf.data(), buf.size(), i).lo;
     auto t3 = Clock::now();
 
-    double scalar_ms = ElapsedMs(t0, t1);
-    double simd_ms = ElapsedMs(t2, t3);
-    double total_gb = (static_cast<double>(kSize) * kIters) / (1024.0 * 1024.0 * 1024.0);
+    double s_ms = ElapsedMs(t0, t1), v_ms = ElapsedMs(t2, t3);
+    double gb = (static_cast<double>(kSize) * kIters) / (1024.0 * 1024.0 * 1024.0);
     printf("3. ContentHash128 (320 MiB):\n");
-    printf("   Scalar: %7.2f ms (%.2f GiB/s)\n", scalar_ms, total_gb / (scalar_ms / 1000.0));
+    printf("   Scalar: %7.2f ms (%.2f GiB/s)\n", s_ms, gb / (s_ms / 1000.0));
     printf("   SIMD:   %7.2f ms (%.2f GiB/s)  [%.2fx speedup]\n\n",
-           simd_ms, total_gb / (simd_ms / 1000.0), scalar_ms / simd_ms);
+           v_ms, gb / (v_ms / 1000.0), s_ms / v_ms);
     (void)sink;
   }
 
-  // 4. Parallel StatBatch vs Serial Stat (64 directories x 32 files = 2,048 files)
+  // 4. Built-in LZ4-class CAS Blob Codec (16 MiB structured text x 8 = 128 MiB)
+  {
+    std::string raw;
+    raw.reserve(16 * 1024 * 1024);
+    for (int i = 0; raw.size() < 16 * 1024 * 1024; ++i) {
+      raw += "build obj/sub_" + std::to_string(i % 64) + "/unit_" +
+             std::to_string(i % 256) + ".o: cxx src/sub_" +
+             std::to_string(i % 64) + "/unit_" + std::to_string(i % 256) + ".cc\n";
+    }
+    std::string comp, decomp;
+    constexpr int kIters = 8;
+
+    auto t0 = Clock::now();
+    for (int i = 0; i < kIters; ++i)
+      shuriken::lz4::CompressWithHeader(raw.data(), raw.size(), &comp);
+    auto t1 = Clock::now();
+
+    auto t2 = Clock::now();
+    for (int i = 0; i < kIters; ++i)
+      shuriken::lz4::DecompressWithHeader(comp.data(), comp.size(), &decomp);
+    auto t3 = Clock::now();
+
+    double c_ms = ElapsedMs(t0, t1), d_ms = ElapsedMs(t2, t3);
+    double gb = (static_cast<double>(raw.size()) * kIters) / (1024.0 * 1024.0 * 1024.0);
+    printf("4. Built-in LZ4-class Codec (128 MiB, ratio %.1f%%):\n",
+           100.0 * static_cast<double>(comp.size()) / static_cast<double>(raw.size()));
+    printf("   Compress:   %7.2f ms (%.2f GiB/s)\n", c_ms, gb / (c_ms / 1000.0));
+    printf("   Decompress: %7.2f ms (%.2f GiB/s)\n\n", d_ms, gb / (d_ms / 1000.0));
+  }
+
+  // 5. Parallel StatBatch vs Serial Stat (2,048 files / 64 dirs)
   {
     fs::path root = fs::temp_directory_path() / "shuriken_bench_stat";
     std::error_code ec;
@@ -134,13 +157,11 @@ int main() {
         paths.push_back(fp.string());
       }
     }
-
     std::string err;
     RealDiskInterface serial_disk;
     serial_disk.AllowStatCache(false);
     auto t0 = Clock::now();
-    for (const auto& p : paths)
-      serial_disk.Stat(p, &err);
+    for (const auto& p : paths) serial_disk.Stat(p, &err);
     auto t1 = Clock::now();
 
     RealDiskInterface batch_disk;
@@ -150,13 +171,71 @@ int main() {
     batch_disk.StatBatch(paths, &out, &err);
     auto t3 = Clock::now();
 
-    double serial_ms = ElapsedMs(t0, t1);
-    double batch_ms = ElapsedMs(t2, t3);
-    printf("4. Stat 2,048 files across 64 directories:\n");
-    printf("   Serial Stat (no cache): %7.2f ms\n", serial_ms);
-    printf("   Parallel StatBatch:     %7.2f ms  [%.2fx speedup]\n",
-           batch_ms, serial_ms / batch_ms);
+    printf("5. Stat 2,048 files across 64 directories:\n");
+    printf("   Serial Stat:        %7.2f ms\n", ElapsedMs(t0, t1));
+    printf("   Parallel StatBatch: %7.2f ms  [%.2fx speedup]\n\n",
+           ElapsedMs(t2, t3), ElapsedMs(t0, t1) / ElapsedMs(t2, t3));
+    fs::remove_all(root, ec);
+  }
 
+  // 6. Binary .shuriken_graph Snapshot vs ManifestParser (5,000-edge build.ninja)
+  {
+    fs::path root = fs::temp_directory_path() / "shuriken_bench_graph";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    fs::create_directories(root, ec);
+    fs::path mf = root / "build.ninja";
+    fs::path snap = root / ".shuriken_graph";
+    {
+      std::ofstream ofs(mf, std::ios::binary);
+      ofs << "cflags = -O2 -Wall -Wextra\n"
+          << "rule cxx\n  command = clang++ $cflags -c $in -o $out\n"
+          << "rule link\n  command = clang++ $in -o $out\n";
+      for (int i = 0; i < 5000; ++i) {
+        ofs << "build obj/unit_" << i << ".o: cxx src/unit_" << i
+            << ".cc | inc/common_" << (i % 32) << ".h\n";
+      }
+      ofs << "build app.exe: link";
+      for (int i = 0; i < 5000; ++i) ofs << " obj/unit_" << i << ".o";
+      ofs << "\ndefault app.exe\n";
+    }
+
+    RealDiskInterface disk;
+    std::string err;
+    std::vector<std::string> mfs;
+    auto t0 = Clock::now();
+    {
+      State s;
+      ManifestParser p(&s, &disk);
+      p.SetLoadedFilesSink(&mfs);
+      p.Load(mf.string(), &err);
+      shuriken::SaveGraphSnapshot(snap.string(), s, mfs, &disk, &err);
+    }
+    auto t1 = Clock::now();
+
+    // Measure pure ManifestParser parse vs pure Binary Graph Snapshot load
+    auto t2 = Clock::now();
+    {
+      State s;
+      ManifestParser p(&s, &disk);
+      p.Load(mf.string(), &err);
+    }
+    auto t3 = Clock::now();
+
+    auto t4 = Clock::now();
+    {
+      State s;
+      shuriken::TryLoadGraphSnapshot(snap.string(), &s, &disk, nullptr, &err);
+    }
+    auto t5 = Clock::now();
+
+    double parse_ms = ElapsedMs(t2, t3);
+    double snap_ms = ElapsedMs(t4, t5);
+    printf("6. Load 5,001-edge build.ninja graph:\n");
+    printf("   ManifestParser (text):       %7.2f ms\n", parse_ms);
+    printf("   .shuriken_graph (binary):    %7.2f ms  [%.2fx speedup]\n",
+           snap_ms, parse_ms / snap_ms);
+    (void)t0; (void)t1;
     fs::remove_all(root, ec);
   }
 

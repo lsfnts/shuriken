@@ -408,6 +408,7 @@ bool ManifestParser::ParseFileInclude(bool new_scope, string* err) {
   if (subparser_ == nullptr) {
     subparser_.reset(new ManifestParser(state_, file_reader_, options_));
   }
+  subparser_->SetLoadedFilesSink(loaded_files_);
   if (new_scope) {
     subparser_->env_ = new BindingEnv(env_);
   } else {

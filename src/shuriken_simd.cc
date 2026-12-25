@@ -4,6 +4,7 @@
 #include "shuriken_simd.h"
 
 #include <atomic>
+#include <bit>
 #include <cstring>
 
 #if defined(_MSC_VER)
@@ -667,6 +668,183 @@ const char* FindByte(const char* data, size_t len, char needle) noexcept {
   }
 #endif
   return FindByteScalar(data, len, needle);
+}
+
+size_t CountByteScalar(const char* data, size_t len, char needle) noexcept {
+  size_t count = 0;
+  for (size_t i = 0; i < len; ++i)
+    count += (data[i] == needle) ? 1u : 0u;
+  return count;
+}
+
+#if SHURIKEN_ARCH_X86
+
+SHURIKEN_TARGET_SSE42
+size_t CountByteSSE42(const char* data, size_t len, char needle) noexcept {
+  size_t i = 0, count = 0;
+  const __m128i v_needle = _mm_set1_epi8(needle);
+  for (; i + 16 <= len; i += 16) {
+    __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(data + i));
+    uint32_t mask = static_cast<uint32_t>(_mm_movemask_epi8(_mm_cmpeq_epi8(v, v_needle)));
+    count += static_cast<size_t>(std::popcount(mask));
+  }
+  return count + CountByteScalar(data + i, len - i, needle);
+}
+
+SHURIKEN_TARGET_AVX2
+size_t CountByteAVX2(const char* data, size_t len, char needle) noexcept {
+  size_t i = 0, count = 0;
+  const __m256i v_needle = _mm256_set1_epi8(needle);
+  for (; i + 64 <= len; i += 64) {
+    __m256i v0 = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(data + i));
+    __m256i v1 = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(data + i + 32));
+    uint32_t m0 = static_cast<uint32_t>(_mm256_movemask_epi8(_mm256_cmpeq_epi8(v0, v_needle)));
+    uint32_t m1 = static_cast<uint32_t>(_mm256_movemask_epi8(_mm256_cmpeq_epi8(v1, v_needle)));
+    count += static_cast<size_t>(std::popcount(m0)) + static_cast<size_t>(std::popcount(m1));
+  }
+  for (; i + 32 <= len; i += 32) {
+    __m256i v = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(data + i));
+    uint32_t m = static_cast<uint32_t>(_mm256_movemask_epi8(_mm256_cmpeq_epi8(v, v_needle)));
+    count += static_cast<size_t>(std::popcount(m));
+  }
+  return count + CountByteScalar(data + i, len - i, needle);
+}
+
+#if defined(__AVX512BW__) || defined(_MSC_VER)
+SHURIKEN_TARGET_AVX512
+size_t CountByteAVX512(const char* data, size_t len, char needle) noexcept {
+  size_t i = 0, count = 0;
+  const __m512i v_needle = _mm512_set1_epi8(needle);
+  for (; i + 64 <= len; i += 64) {
+    __m512i v = _mm512_loadu_si512(reinterpret_cast<const void*>(data + i));
+    uint64_t m = static_cast<uint64_t>(_mm512_cmpeq_epi8_mask(v, v_needle));
+    count += static_cast<size_t>(std::popcount(m));
+  }
+  return count + CountByteAVX2(data + i, len - i, needle);
+}
+#endif
+
+SHURIKEN_TARGET_SSE42
+const char* FindAnyByte4SSE42(const char* data, size_t len,
+                              char c0, char c1, char c2, char c3) noexcept {
+  size_t i = 0;
+  const __m128i v0 = _mm_set1_epi8(c0);
+  const __m128i v1 = _mm_set1_epi8(c1);
+  const __m128i v2 = _mm_set1_epi8(c2);
+  const __m128i v3 = _mm_set1_epi8(c3);
+  for (; i + 16 <= len; i += 16) {
+    __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(data + i));
+    __m128i eq = _mm_or_si128(
+        _mm_or_si128(_mm_cmpeq_epi8(v, v0), _mm_cmpeq_epi8(v, v1)),
+        _mm_or_si128(_mm_cmpeq_epi8(v, v2), _mm_cmpeq_epi8(v, v3)));
+    uint32_t mask = static_cast<uint32_t>(_mm_movemask_epi8(eq));
+    if (mask != 0)
+      return data + i + static_cast<size_t>(std::countr_zero(mask));
+  }
+  return FindAnyByte4Scalar(data + i, len - i, c0, c1, c2, c3);
+}
+
+SHURIKEN_TARGET_AVX2
+const char* FindAnyByte4AVX2(const char* data, size_t len,
+                             char c0, char c1, char c2, char c3) noexcept {
+  size_t i = 0;
+  const __m256i v0 = _mm256_set1_epi8(c0);
+  const __m256i v1 = _mm256_set1_epi8(c1);
+  const __m256i v2 = _mm256_set1_epi8(c2);
+  const __m256i v3 = _mm256_set1_epi8(c3);
+  for (; i + 32 <= len; i += 32) {
+    __m256i v = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(data + i));
+    __m256i eq = _mm256_or_si256(
+        _mm256_or_si256(_mm256_cmpeq_epi8(v, v0), _mm256_cmpeq_epi8(v, v1)),
+        _mm256_or_si256(_mm256_cmpeq_epi8(v, v2), _mm256_cmpeq_epi8(v, v3)));
+    uint32_t mask = static_cast<uint32_t>(_mm256_movemask_epi8(eq));
+    if (mask != 0)
+      return data + i + static_cast<size_t>(std::countr_zero(mask));
+  }
+  return FindAnyByte4Scalar(data + i, len - i, c0, c1, c2, c3);
+}
+
+#if defined(__AVX512BW__) || defined(_MSC_VER)
+SHURIKEN_TARGET_AVX512
+const char* FindAnyByte4AVX512(const char* data, size_t len,
+                               char c0, char c1, char c2, char c3) noexcept {
+  size_t i = 0;
+  const __m512i v0 = _mm512_set1_epi8(c0);
+  const __m512i v1 = _mm512_set1_epi8(c1);
+  const __m512i v2 = _mm512_set1_epi8(c2);
+  const __m512i v3 = _mm512_set1_epi8(c3);
+  for (; i + 64 <= len; i += 64) {
+    __m512i v = _mm512_loadu_si512(reinterpret_cast<const void*>(data + i));
+    uint64_t mask = static_cast<uint64_t>(_mm512_cmpeq_epi8_mask(v, v0)) |
+                    static_cast<uint64_t>(_mm512_cmpeq_epi8_mask(v, v1)) |
+                    static_cast<uint64_t>(_mm512_cmpeq_epi8_mask(v, v2)) |
+                    static_cast<uint64_t>(_mm512_cmpeq_epi8_mask(v, v3));
+    if (mask != 0)
+      return data + i + static_cast<size_t>(std::countr_zero(mask));
+  }
+  return FindAnyByte4AVX2(data + i, len - i, c0, c1, c2, c3);
+}
+#endif
+
+#endif  // SHURIKEN_ARCH_X86
+
+size_t CountByte(const char* data, size_t len, char needle) noexcept {
+  if (len < 16)
+    return CountByteScalar(data, len, needle);
+#if SHURIKEN_ARCH_X86
+  switch (ActiveIsaTier()) {
+#if defined(__AVX512BW__) || defined(_MSC_VER)
+    case IsaTier::AVX512:
+      if (len >= 64)
+        return CountByteAVX512(data, len, needle);
+      [[fallthrough]];
+#endif
+    case IsaTier::AVX2:
+      if (len >= 32)
+        return CountByteAVX2(data, len, needle);
+      [[fallthrough]];
+    case IsaTier::SSE42:
+      return CountByteSSE42(data, len, needle);
+    default:
+      break;
+  }
+#endif
+  return CountByteScalar(data, len, needle);
+}
+
+const char* FindAnyByte4Scalar(const char* data, size_t len,
+                               char c0, char c1, char c2, char c3) noexcept {
+  for (size_t i = 0; i < len; ++i) {
+    char c = data[i];
+    if (c == c0 || c == c1 || c == c2 || c == c3)
+      return data + i;
+  }
+  return nullptr;
+}
+
+const char* FindAnyByte4(const char* data, size_t len,
+                         char c0, char c1, char c2, char c3) noexcept {
+  if (len < 16)
+    return FindAnyByte4Scalar(data, len, c0, c1, c2, c3);
+#if SHURIKEN_ARCH_X86
+  switch (ActiveIsaTier()) {
+#if defined(__AVX512BW__) || defined(_MSC_VER)
+    case IsaTier::AVX512:
+      if (len >= 64)
+        return FindAnyByte4AVX512(data, len, c0, c1, c2, c3);
+      [[fallthrough]];
+#endif
+    case IsaTier::AVX2:
+      if (len >= 32)
+        return FindAnyByte4AVX2(data, len, c0, c1, c2, c3);
+      [[fallthrough]];
+    case IsaTier::SSE42:
+      return FindAnyByte4SSE42(data, len, c0, c1, c2, c3);
+    default:
+      break;
+  }
+#endif
+  return FindAnyByte4Scalar(data, len, c0, c1, c2, c3);
 }
 
 Digest128 ContentHash128Scalar(const void* data, size_t len, uint64_t seed) noexcept {

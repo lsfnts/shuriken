@@ -53,9 +53,11 @@
 #include "metrics.h"
 #include "missing_deps.h"
 #include "shuriken_cas.h"
+#include "shuriken_graph_cache.h"
 #include "shuriken_scheduler.h"
 #include "shuriken_simd.h"
 #include "shuriken_trace.h"
+#include "shuriken_watch.h"
 #include "state.h"
 #include "status.h"
 #include "util.h"
@@ -195,6 +197,7 @@ struct NinjaMain : public BuildLogUser {
   int ToolRules(const Options* options, int argc, char* argv[]);
   int ToolWinCodePage(const Options* options, int argc, char* argv[]);
   int ToolAnalyze(const Options* options, int argc, char* argv[]);
+  int ToolAudit(const Options* options, int argc, char* argv[]);
   int ToolCache(const Options* options, int argc, char* argv[]);
   int ToolSimd(const Options* options, int argc, char* argv[]);
 
@@ -277,15 +280,15 @@ struct Tool {
 /// Print usage information.
 void Usage(const BuildConfig& config) {
   fprintf(stderr,
-"usage: ninja [options] [targets...]\n"
+"usage: shuriken [options] [targets...]\n"
 "\n"
-"if targets are unspecified, builds the 'default' target (see manual).\n"
+"if targets are unspecified, builds the 'default' target.\n"
 "\n"
 "options:\n"
-"  --version      print ninja version (\"%s\")\n"
+"  --version      print shuriken version (\"%s\")\n"
 "  -v, --verbose  show all command lines while building\n"
 "  --quiet        don't show progress status, just command output\n"
-"  --status FMT   progress status format using Ninja-style $vars\n"
+"  --status FMT   progress status format using $vars\n"
 "                 (e.g. --status '[$finished/$total] ')\n"
 "\n"
 "  -C DIR   change to DIR before doing anything else\n"
@@ -307,12 +310,17 @@ void Usage(const BuildConfig& config) {
 "           specified explicitly, or if an existing pool is detected\n"
 "\n"
 "shuriken options:\n"
-"  --cache-dir DIR     enable local content-addressable action cache in DIR\n"
-"  --cache-readonly    read from action cache without storing new outputs\n"
-"  --content-hash      enable content-hash early cutoff (.shuriken_digest)\n"
-"  --mem-limit MB      keep at least MB of RAM free by throttling concurrency\n"
-"  --trace FILE        write Chrome/Perfetto JSON build trace to FILE\n"
-"  --no-parallel-stat  disable parallel batch pre-statting of target graph\n\n",
+"  --cache-dir DIR      enable local content-addressable action cache in DIR\n"
+"  --cache-readonly     read from action cache without storing new outputs\n"
+"  --cache-compress     LZ4-compress compressible blobs stored in action cache\n"
+"  --cache-hardlink     restore raw CAS blobs via hardlinks when possible\n"
+"  --content-hash       enable content-hash early cutoff (.shuriken_digest)\n"
+"  --graph-cache        cache parsed build graph in .shuriken_graph snapshot\n"
+"  --mem-limit MB       keep at least MB of RAM free by throttling concurrency\n"
+"  --trace FILE         write Chrome/Perfetto JSON build trace to FILE\n"
+"  --watch              daemon-free resident watch mode (rebuild on file edits)\n"
+"  --watch-debounce MS  debounce window for --watch [default=75]\n"
+"  --no-parallel-stat   disable parallel batch pre-statting of target graph\n\n",
           kNinjaVersion, config.parallelism);
 }
 
@@ -1411,6 +1419,20 @@ int NinjaMain::ToolAnalyze(const Options* options, int argc, char* argv[]) {
   return 0;
 }
 
+int NinjaMain::ToolAudit(const Options* options, int argc, char* argv[]) {
+  size_t top_n = 15;
+  if (argc >= 1) {
+    char* end = nullptr;
+    long v = strtol(argv[0], &end, 10);
+    if (end && *end == '\0' && v > 0) {
+      top_n = static_cast<size_t>(v);
+    }
+  }
+  shuriken::BuildAuditReport report = shuriken::AuditBuildGraph(state_, top_n);
+  shuriken::PrintBuildAudit(report);
+  return 0;
+}
+
 int NinjaMain::ToolCache(const Options* options, int argc, char* argv[]) {
   std::string cache_dir = config_.cache_dir;
   if (cache_dir.empty()) {
@@ -1488,8 +1510,10 @@ int NinjaMain::ToolSimd(const Options* options, int argc, char* argv[]) {
 /// Returns a Tool, or NULL if Ninja should exit.
 const Tool* ChooseTool(const string& tool_name) {
   static const Tool kTools[] = {
-    { "analyze", "analyze build times, parallelism, and critical path",
+    { "analyze", "analyze build times, per-rule latency, parallelism, and critical path",
       Tool::RUN_AFTER_LOGS, &NinjaMain::ToolAnalyze },
+    { "audit", "audit build graph for Amdahl ceiling, fan-out bottlenecks, and missing restat",
+      Tool::RUN_AFTER_LOAD, &NinjaMain::ToolAudit },
     { "browse", "browse dependency graph in a web browser",
       Tool::RUN_AFTER_LOAD, &NinjaMain::ToolBrowse },
     { "cache", "inspect, gc, or clear the Shuriken local action cache",
@@ -1521,7 +1545,7 @@ const Tool* ChooseTool(const string& tool_name) {
     { "compdb-targets",
       "dump JSON compilation database for a given list of targets to stdout",
       Tool::RUN_AFTER_LOAD, &NinjaMain::ToolCompilationDatabaseForTargets },
-    { "recompact",  "recompacts ninja-internal data structures",
+    { "recompact",  "recompacts shuriken-internal data structures",
       Tool::RUN_AFTER_LOAD, &NinjaMain::ToolRecompact },
     { "restat",  "restats all outputs in the build log",
       Tool::RUN_AFTER_FLAGS, &NinjaMain::ToolRestat },
@@ -1534,14 +1558,14 @@ const Tool* ChooseTool(const string& tool_name) {
     { "urtle", NULL,
       Tool::RUN_AFTER_FLAGS, &NinjaMain::ToolUrtle },
 #ifdef _WIN32
-    { "wincodepage", "print the Windows code page used by ninja",
+    { "wincodepage", "print the Windows code page used by shuriken",
       Tool::RUN_AFTER_FLAGS, &NinjaMain::ToolWinCodePage },
 #endif
     { NULL, NULL, Tool::RUN_AFTER_FLAGS, NULL }
   };
 
   if (tool_name == "list") {
-    printf("ninja subtools:\n");
+    printf("shuriken subtools:\n");
     for (const Tool* tool = &kTools[0]; tool->name; ++tool) {
       if (tool->desc)
         printf("%11s  %s\n", tool->name, tool->desc);
@@ -1888,7 +1912,10 @@ ExitStatus NinjaMain::RunBuild(int argc, char** argv, Status* status) {
     builder.SetContentDigestLog(&digest_log);
   }
 
-  shuriken::LocalActionCache action_cache(config_.cache_dir, config_.cache_readonly);
+  shuriken::LocalActionCache action_cache(config_.cache_dir,
+                                          config_.cache_readonly,
+                                          config_.cache_compress,
+                                          config_.cache_hardlink);
   if (action_cache.enabled()) {
     builder.SetActionCache(&action_cache);
   }
@@ -1953,7 +1980,7 @@ ExitStatus NinjaMain::RunBuild(int argc, char** argv, Status* status) {
   finalize_shuriken();
   if (action_cache.enabled() && config_.verbosity >= BuildConfig::VERBOSE) {
     auto s = action_cache.SessionStats();
-    status->Info("shuriken cache: %llu hits, %llu misses, %llu stores (saved %lld ms)",
+    status->Info("cache: %llu hits, %llu misses, %llu stores (saved %lld ms)",
                  static_cast<unsigned long long>(s.session_hits),
                  static_cast<unsigned long long>(s.session_misses),
                  static_cast<unsigned long long>(s.session_stores),
@@ -2031,6 +2058,18 @@ int ReadFlags(int* argc, char*** argv,
   if (const char* env_trace = getenv("SHURIKEN_TRACE"); env_trace && *env_trace) {
     config->trace_file = env_trace;
   }
+  if (const char* env_cc = getenv("SHURIKEN_CACHE_COMPRESS");
+      env_cc && (strcmp(env_cc, "1") == 0 || strcmp(env_cc, "true") == 0)) {
+    config->cache_compress = true;
+  }
+  if (const char* env_hl = getenv("SHURIKEN_CACHE_HARDLINK");
+      env_hl && (strcmp(env_hl, "1") == 0 || strcmp(env_hl, "true") == 0)) {
+    config->cache_hardlink = true;
+  }
+  if (const char* env_gc = getenv("SHURIKEN_GRAPH_CACHE");
+      env_gc && (strcmp(env_gc, "1") == 0 || strcmp(env_gc, "true") == 0)) {
+    config->graph_cache = true;
+  }
 
   enum {
     OPT_VERSION = 1,
@@ -2043,6 +2082,11 @@ int ReadFlags(int* argc, char*** argv,
     OPT_MEM_LIMIT = 8,
     OPT_TRACE = 9,
     OPT_NO_PARALLEL_STAT = 10,
+    OPT_CACHE_COMPRESS = 11,
+    OPT_CACHE_HARDLINK = 12,
+    OPT_GRAPH_CACHE = 13,
+    OPT_WATCH = 14,
+    OPT_WATCH_DEBOUNCE = 15,
   };
   const option kLongOptions[] = {
     { "help", no_argument, NULL, 'h' },
@@ -2053,9 +2097,14 @@ int ReadFlags(int* argc, char*** argv,
     { "jobserver-pool", no_argument, NULL, OPT_JOBSERVER_POOL },
     { "cache-dir", required_argument, NULL, OPT_CACHE_DIR },
     { "cache-readonly", no_argument, NULL, OPT_CACHE_READONLY },
+    { "cache-compress", no_argument, NULL, OPT_CACHE_COMPRESS },
+    { "cache-hardlink", no_argument, NULL, OPT_CACHE_HARDLINK },
     { "content-hash", no_argument, NULL, OPT_CONTENT_HASH },
+    { "graph-cache", no_argument, NULL, OPT_GRAPH_CACHE },
     { "mem-limit", required_argument, NULL, OPT_MEM_LIMIT },
     { "trace", required_argument, NULL, OPT_TRACE },
+    { "watch", no_argument, NULL, OPT_WATCH },
+    { "watch-debounce", required_argument, NULL, OPT_WATCH_DEBOUNCE },
     { "no-parallel-stat", no_argument, NULL, OPT_NO_PARALLEL_STAT },
     { NULL, 0, NULL, 0 }
   };
@@ -2157,6 +2206,26 @@ int ReadFlags(int* argc, char*** argv,
       case OPT_TRACE:
         config->trace_file = optarg;
         break;
+      case OPT_CACHE_COMPRESS:
+        config->cache_compress = true;
+        break;
+      case OPT_CACHE_HARDLINK:
+        config->cache_hardlink = true;
+        break;
+      case OPT_GRAPH_CACHE:
+        config->graph_cache = true;
+        break;
+      case OPT_WATCH:
+        config->watch_mode = true;
+        break;
+      case OPT_WATCH_DEBOUNCE: {
+        char* end = nullptr;
+        long ms = strtol(optarg, &end, 10);
+        if (!end || *end != '\0' || ms < 0)
+          Fatal("invalid --watch-debounce parameter (expected integer ms)");
+        config->watch_debounce_ms = static_cast<int>(ms);
+        break;
+      }
       case OPT_NO_PARALLEL_STAT:
         config->parallel_stat = false;
         break;
@@ -2223,15 +2292,46 @@ NORETURN void real_main(int argc, char** argv) {
   for (int cycle = 1; cycle <= kCycleLimit; ++cycle) {
     NinjaMain ninja(config);
 
-    ManifestParserOptions parser_opts;
-    if (options.phony_cycle_should_err) {
-      parser_opts.phony_cycle_action_ = kPhonyCycleActionError;
-    }
-    ManifestParser parser(&ninja.state_, &ninja.disk_interface_, parser_opts);
+    std::string graph_cache_path = ".shuriken_graph";
+    std::vector<std::string> loaded_manifests;
+    bool loaded_from_graph_cache = false;
     string err;
-    if (!parser.Load(options.input_file, &err)) {
-      status->Error("%s", err.c_str());
-      exit(1);
+    if (config.graph_cache && cycle == 1) {
+      std::string gc_err;
+      if (shuriken::TryLoadGraphSnapshot(graph_cache_path, &ninja.state_,
+                                         &ninja.disk_interface_,
+                                         &loaded_manifests, &gc_err)) {
+        loaded_from_graph_cache = true;
+        if (config.verbosity >= BuildConfig::VERBOSE) {
+          status->Info("loaded build graph from %s (%zu nodes, %zu edges)",
+                       graph_cache_path.c_str(), ninja.state_.paths_.size(),
+                       ninja.state_.edges_.size());
+        }
+      }
+    }
+
+    if (!loaded_from_graph_cache) {
+      ManifestParserOptions parser_opts;
+      if (options.phony_cycle_should_err) {
+        parser_opts.phony_cycle_action_ = kPhonyCycleActionError;
+      }
+      ManifestParser parser(&ninja.state_, &ninja.disk_interface_, parser_opts);
+      if (config.graph_cache) {
+        parser.SetLoadedFilesSink(&loaded_manifests);
+      }
+      if (!parser.Load(options.input_file, &err)) {
+        status->Error("%s", err.c_str());
+        exit(1);
+      }
+      if (config.graph_cache && !config.dry_run && !loaded_manifests.empty()) {
+        std::string gc_err;
+        if (!shuriken::SaveGraphSnapshot(graph_cache_path, ninja.state_,
+                                         loaded_manifests, &ninja.disk_interface_,
+                                         &gc_err) &&
+            config.verbosity >= BuildConfig::VERBOSE) {
+          status->Warning("saving graph snapshot: %s", gc_err.c_str());
+        }
+      }
     }
 
     if (options.tool && options.tool->when == Tool::RUN_AFTER_LOAD)
@@ -2264,17 +2364,38 @@ NORETURN void real_main(int argc, char** argv) {
     // any other value is ignored (thus 0 does not disable the flag if it is
     // used).
     std::string enable_jobserver_pool =
-        parser.LookupVariable("enable_jobserver_pool");
+        ninja.state_.bindings_.LookupVariable("enable_jobserver_pool");
     if (enable_jobserver_pool == "1") {
       const_cast<BuildConfig&>(ninja.config_).jobserver_pool = true;
     }
 
     ninja.ParsePreviousElapsedTimes();
 
-    ExitStatus result = ninja.RunBuild(argc, argv, status);
-    if (g_metrics)
-      ninja.DumpMetrics();
-    exit(result);
+    if (!config.watch_mode) {
+      ExitStatus result = ninja.RunBuild(argc, argv, status);
+      if (g_metrics)
+        ninja.DumpMetrics();
+      exit(result);
+    }
+
+    // Shuriken resident --watch loop: keeps State, BuildLog, and DepsLog in RAM.
+    for (;;) {
+      ninja.start_time_millis_ = GetTimeMillis();
+      ExitStatus result = ninja.RunBuild(argc, argv, status);
+      if (g_metrics)
+        ninja.DumpMetrics();
+      status->Info("watch: waiting for file changes (last status=%d)...",
+                   static_cast<int>(result));
+      std::string changed_hint, watch_err;
+      if (!shuriken::WaitForFilesystemChange(".", config.watch_debounce_ms,
+                                             &changed_hint, &watch_err)) {
+        status->Error("watch error: %s", watch_err.c_str());
+        exit(1);
+      }
+      status->Info("watch: change detected (%s), rebuilding...",
+                   changed_hint.empty() ? "fs" : changed_hint.c_str());
+      ninja.state_.Reset();
+    }
   }
 
   status->Error("manifest '%s' still dirty after %d tries, perhaps system time is not set",

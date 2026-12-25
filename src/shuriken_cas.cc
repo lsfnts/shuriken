@@ -4,11 +4,13 @@
 #include "shuriken_cas.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <system_error>
+#include <thread>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -19,6 +21,8 @@
 #include "disk_interface.h"
 #include "graph.h"
 #include "metrics.h"
+#include "shuriken_lz4.h"
+#include "shuriken_scheduler.h"
 #include "state.h"
 
 namespace fs = std::filesystem;
@@ -343,12 +347,87 @@ bool ContentDigestLog::GetOrComputeDigest(const std::string& path,
   return true;
 }
 
+size_t ContentDigestLog::PreHashFiles(
+    const std::vector<std::pair<std::string, TimeStamp>>& files) {
+  if (files.empty())
+    return 0;
+  METRIC_RECORD("shuriken:pre-hash");
+
+  // Filter to files whose (path, mtime) is not already cached.
+  std::vector<std::pair<std::string, TimeStamp>> todo;
+  todo.reserve(files.size());
+  {
+    std::shared_lock<std::shared_mutex> lock(mu_);
+    for (const auto& fm : files) {
+      if (fm.second <= 0)
+        continue;
+      auto it = entries_.find(fm.first);
+      if (it != entries_.end() && it->second.mtime == fm.second)
+        continue;
+      todo.push_back(fm);
+    }
+  }
+  if (todo.empty())
+    return 0;
+
+  struct HashOut {
+    bool ok = false;
+    uint64_t size = 0;
+    simd::Digest128 digest;
+  };
+  std::vector<HashOut> results(todo.size());
+
+  const size_t nthreads = AdaptiveThreadCount(todo.size(), 16, 16);
+  if (nthreads <= 1) {
+    for (size_t i = 0; i < todo.size(); ++i) {
+      results[i].ok =
+          HashFile(todo[i].first, &results[i].digest, &results[i].size, nullptr);
+    }
+  } else {
+    std::atomic<size_t> next_idx{0};
+    std::vector<std::thread> workers;
+    workers.reserve(nthreads);
+    for (size_t t = 0; t < nthreads; ++t) {
+      workers.emplace_back([&]() {
+        for (;;) {
+          size_t idx = next_idx.fetch_add(1, std::memory_order_relaxed);
+          if (idx >= todo.size())
+            break;
+          results[idx].ok = HashFile(todo[idx].first, &results[idx].digest,
+                                     &results[idx].size, nullptr);
+        }
+      });
+    }
+    for (auto& w : workers)
+      w.join();
+  }
+
+  size_t hashed = 0;
+  {
+    std::unique_lock<std::shared_mutex> lock(mu_);
+    for (size_t i = 0; i < todo.size(); ++i) {
+      if (results[i].ok) {
+        entries_[todo[i].first] =
+            Entry{todo[i].second, results[i].size, results[i].digest};
+        ++hashed;
+      }
+    }
+    if (hashed > 0)
+      dirty_ = true;
+  }
+  return hashed;
+}
+
 // ---------------------------------------------------------------------------
 // LocalActionCache
 // ---------------------------------------------------------------------------
 
-LocalActionCache::LocalActionCache(std::string cache_dir, bool read_only)
-    : cache_dir_(std::move(cache_dir)), read_only_(read_only) {}
+LocalActionCache::LocalActionCache(std::string cache_dir, bool read_only,
+                                   bool compress_blobs, bool allow_hardlink)
+    : cache_dir_(std::move(cache_dir)),
+      read_only_(read_only),
+      compress_blobs_(compress_blobs),
+      allow_hardlink_(allow_hardlink) {}
 
 bool LocalActionCache::IsEdgeCacheable(const Edge* edge) {
   if (!edge || edge->is_phony() || edge->outputs_.empty())
@@ -601,8 +680,7 @@ bool LocalActionCache::LookupAndRestore(const Edge* edge,
     deps.push_back(std::move(dp));
   }
 
-  // Materialize all outputs (copy rather than hardlink so later in-place edits
-  // by build tools never corrupt immutable CAS blobs!).
+  // Materialize all outputs (auto-detecting LZ4-compressed SHKZ blobs vs raw).
   uint64_t bytes_restored = 0;
   for (const auto& co : outputs) {
     if (disk && !disk->MakeDirs(co.path)) {
@@ -610,9 +688,35 @@ bool LocalActionCache::LookupAndRestore(const Edge* edge,
         *err = "CAS restore MakeDirs failed for " + co.path;
       return false;
     }
-    if (!CopyOrHardlinkFile(BlobPath(co.digest), co.path,
-                            /*allow_hardlink=*/false, err)) {
-      return false;
+    std::string bpath = BlobPath(co.digest);
+    bool is_compressed = false;
+    {
+      FILE* bf = std::fopen(bpath.c_str(), "rb");
+      if (bf) {
+        char hdr[4] = {};
+        if (std::fread(hdr, 1, 4, bf) == 4 && std::memcmp(hdr, lz4::kMagic, 4) == 0)
+          is_compressed = true;
+        std::fclose(bf);
+      }
+    }
+    if (is_compressed) {
+      FILE* bf = std::fopen(bpath.c_str(), "rb");
+      if (!bf) return false;
+      std::fseek(bf, 0, SEEK_END);
+      long bsz = std::ftell(bf);
+      std::fseek(bf, 0, SEEK_SET);
+      std::string cbuf(static_cast<size_t>(bsz > 0 ? bsz : 0), '\0');
+      bool rok = bsz > 0 && std::fread(cbuf.data(), 1, cbuf.size(), bf) == cbuf.size();
+      std::fclose(bf);
+      std::string raw;
+      if (!rok || !lz4::DecompressWithHeader(cbuf.data(), cbuf.size(), &raw))
+        return false;
+      if (!AtomicWriteFile(co.path, raw.data(), raw.size(), err))
+        return false;
+    } else {
+      if (!CopyOrHardlinkFile(bpath, co.path, allow_hardlink_, err)) {
+        return false;
+      }
     }
     bytes_restored += co.size;
     if (digest_log && disk) {
@@ -664,8 +768,27 @@ bool LocalActionCache::Store(const Edge* edge,
     std::string bpath = BlobPath(d);
     std::error_code ec;
     if (!fs::exists(bpath, ec)) {
-      if (!CopyOrHardlinkFile(o->path(), bpath, /*allow_hardlink=*/false, err))
-        return false;
+      bool stored_compressed = false;
+      if (compress_blobs_ && sz >= 64 && sz <= (256ULL << 20)) {
+        FILE* sf = std::fopen(o->path().c_str(), "rb");
+        if (sf) {
+          std::string raw(static_cast<size_t>(sz), '\0');
+          bool rok = std::fread(raw.data(), 1, raw.size(), sf) == raw.size();
+          std::fclose(sf);
+          std::string comp;
+          if (rok && lz4::CompressWithHeader(raw.data(), raw.size(), &comp)) {
+            if (!AtomicWriteFile(bpath, comp.data(), comp.size(), err))
+              return false;
+            stored_compressed = true;
+            std::lock_guard<std::mutex> lk(stats_mu_);
+            stats_.session_compressed_bytes_saved += (sz - comp.size());
+          }
+        }
+      }
+      if (!stored_compressed) {
+        if (!CopyOrHardlinkFile(o->path(), bpath, /*allow_hardlink=*/false, err))
+          return false;
+      }
     }
     if (digest_log && o->mtime() > 0) {
       digest_log->RecordDigest(o->path(), o->mtime(), sz, d);

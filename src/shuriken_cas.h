@@ -58,6 +58,11 @@ class ContentDigestLog {
   void RecordDigest(const std::string& path, TimeStamp mtime, uint64_t size,
                     simd::Digest128 digest);
 
+  /// Parallel batch pre-hashing of (path, mtime) pairs using AdaptiveThreadCount.
+  /// Populates the digest table for any files not already cached at the same mtime.
+  /// Returns number of files newly hashed.
+  size_t PreHashFiles(const std::vector<std::pair<std::string, TimeStamp>>& files);
+
   size_t size() const;
   bool dirty() const { return dirty_; }
 
@@ -86,16 +91,20 @@ class LocalActionCache {
     uint64_t session_stores = 0;
     uint64_t session_bytes_restored = 0;
     uint64_t session_time_saved_ms = 0;
+    uint64_t session_compressed_bytes_saved = 0;
 
     uint64_t disk_action_count = 0;
     uint64_t disk_blob_count = 0;
     uint64_t disk_total_bytes = 0;
   };
 
-  LocalActionCache(std::string cache_dir, bool read_only = false);
+  LocalActionCache(std::string cache_dir, bool read_only = false,
+                   bool compress_blobs = false, bool allow_hardlink = false);
 
   bool enabled() const { return !cache_dir_.empty(); }
   bool read_only() const { return read_only_; }
+  bool compress_blobs() const { return compress_blobs_; }
+  bool allow_hardlink() const { return allow_hardlink_; }
   const std::string& cache_dir() const { return cache_dir_; }
 
   /// Returns true if an edge is eligible for CAS caching
@@ -148,6 +157,8 @@ class LocalActionCache {
 
   std::string cache_dir_;
   bool read_only_ = false;
+  bool compress_blobs_ = false;
+  bool allow_hardlink_ = false;
   mutable std::mutex stats_mu_;
   Stats stats_;
 };

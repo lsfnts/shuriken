@@ -3,10 +3,10 @@ cmake_minimum_required(VERSION 3.15)
 include(CheckSymbolExists)
 include(CheckIPOSupported)
 
-option(NINJA_BUILD_BINARY "Build ninja binary" ON)
-option(NINJA_FORCE_PSELECT "Use pselect() even on platforms that provide ppoll()" OFF)
+option(SHURIKEN_BUILD_BINARY "Build shuriken binary" ON)
+option(SHURIKEN_FORCE_PSELECT "Use pselect() even on platforms that provide ppoll()" OFF)
 
-project(ninja CXX)
+project(shuriken CXX)
 
 # --- optional link-time optimization
 check_ipo_supported(RESULT lto_supported OUTPUT error)
@@ -41,7 +41,7 @@ else()
     set(CMAKE_COLOR_DIAGNOSTICS ON)
   endif()
 
-  if(NOT NINJA_FORCE_PSELECT)
+  if(NOT SHURIKEN_FORCE_PSELECT)
     # Check whether ppoll() is usable on the target platform.
     # Set -DUSE_PPOLL=1 if this is the case.
     #
@@ -76,12 +76,12 @@ if(${RE2C_MAJOR_VERSION} GREATER 1)
   endfunction()
   re2c(${PROJECT_SOURCE_DIR}/src/depfile_parser.in.cc ${PROJECT_BINARY_DIR}/depfile_parser.cc)
   re2c(${PROJECT_SOURCE_DIR}/src/lexer.in.cc ${PROJECT_BINARY_DIR}/lexer.cc)
-  add_library(libninja-re2c OBJECT ${PROJECT_BINARY_DIR}/depfile_parser.cc ${PROJECT_BINARY_DIR}/lexer.cc)
+  add_library(libshuriken-re2c OBJECT ${PROJECT_BINARY_DIR}/depfile_parser.cc ${PROJECT_BINARY_DIR}/lexer.cc)
 else()
   message(WARNING "re2c 2 or later was not found; changes to src/*.in.cc will not affect your build.")
-  add_library(libninja-re2c OBJECT src/depfile_parser.cc src/lexer.cc)
+  add_library(libshuriken-re2c OBJECT src/depfile_parser.cc src/lexer.cc)
 endif()
-target_include_directories(libninja-re2c PRIVATE src)
+target_include_directories(libshuriken-re2c PRIVATE src)
 
 # --- Check for 'browse' mode support
 function(check_platform_supports_browse_mode RESULT)
@@ -122,8 +122,8 @@ set(NINJA_PYTHON "python" CACHE STRING "Python interpreter to use for the browse
 
 check_platform_supports_browse_mode(platform_supports_ninja_browse)
 
-# Core source files all build into ninja library.
-add_library(libninja OBJECT
+# Core source files all build into shuriken library.
+add_library(libshuriken OBJECT
   src/build_log.cc
   src/build.cc
   src/clean.cc
@@ -149,9 +149,12 @@ add_library(libninja OBJECT
   src/parser.cc
   src/real_command_runner.cc
   src/shuriken_cas.cc
+  src/shuriken_graph_cache.cc
+  src/shuriken_lz4.cc
   src/shuriken_scheduler.cc
   src/shuriken_simd.cc
   src/shuriken_trace.cc
+  src/shuriken_watch.cc
   src/state.cc
   src/status_printer.cc
   src/string_piece_util.cc
@@ -159,7 +162,7 @@ add_library(libninja OBJECT
   src/version.cc
 )
 if(WIN32)
-  target_sources(libninja PRIVATE
+  target_sources(libshuriken PRIVATE
     src/subprocess-win32.cc
     src/includes_normalize-win32.cc
     src/jobserver-win32.cc
@@ -173,39 +176,39 @@ if(WIN32)
   # errors by telling windows.h to not define those two.
   add_compile_definitions(NOMINMAX)
 else()
-  target_sources(libninja PRIVATE
+  target_sources(libshuriken PRIVATE
     src/jobserver-posix.cc
     src/subprocess-posix.cc
   )
   if(CMAKE_SYSTEM_NAME STREQUAL "OS400" OR CMAKE_SYSTEM_NAME STREQUAL "AIX")
-    target_sources(libninja PRIVATE src/getopt.c)
+    target_sources(libshuriken PRIVATE src/getopt.c)
   endif()
 
   # Needed for perfstat_cpu_total
   if(CMAKE_SYSTEM_NAME STREQUAL "AIX")
-    target_link_libraries(libninja PUBLIC "-lperfstat")
+    target_link_libraries(libshuriken PUBLIC "-lperfstat")
   endif()
 endif()
-get_property(_src_ninja TARGET libninja PROPERTY SOURCES)
-if("src/getopt.c" IN_LIST _src_ninja)
+get_property(_src_shuriken TARGET libshuriken PROPERTY SOURCES)
+if("src/getopt.c" IN_LIST _src_shuriken)
   # Build getopt.c, which can be compiled as either C or C++, as C++
   # so that build environments which lack a C compiler, but have a C++
-  # compiler may build ninja.
+  # compiler may build shuriken.
   set_property(SOURCE src/getopt.c PROPERTY LANGUAGE CXX)
 endif()
 
-target_compile_features(libninja PUBLIC cxx_std_23)
-target_compile_features(libninja-re2c PUBLIC cxx_std_23)
+target_compile_features(libshuriken PUBLIC cxx_std_23)
+target_compile_features(libshuriken-re2c PUBLIC cxx_std_23)
 find_package(Threads REQUIRED)
-target_link_libraries(libninja PUBLIC Threads::Threads)
+target_link_libraries(libshuriken PUBLIC Threads::Threads)
 
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 9)
-  target_link_libraries(libninja PUBLIC stdc++fs)
+  target_link_libraries(libshuriken PUBLIC stdc++fs)
 endif()
 
 #Fixes GetActiveProcessorCount on MinGW
 if(MINGW)
-  target_compile_definitions(libninja PRIVATE _WIN32_WINNT=0x0601 __USE_MINGW_ANSI_STDIO=1)
+  target_compile_definitions(libshuriken PRIVATE _WIN32_WINNT=0x0601 __USE_MINGW_ANSI_STDIO=1)
 endif()
 
 # On IBM i (identified as "OS400" for compatibility reasons) and AIX, this fixes missing
@@ -214,37 +217,34 @@ if(CMAKE_SYSTEM_NAME STREQUAL "OS400" OR CMAKE_SYSTEM_NAME STREQUAL "AIX")
   add_compile_definitions(__STDC_FORMAT_MACROS)
 endif()
 
-# Main executables: shuriken (primary) and ninja (drop-in compatibility alias).
-if(NINJA_BUILD_BINARY)
+# Main executable: shuriken.
+if(SHURIKEN_BUILD_BINARY)
   add_executable(shuriken src/ninja.cc)
-  target_link_libraries(shuriken PRIVATE libninja libninja-re2c)
-  add_executable(ninja src/ninja.cc)
-  target_link_libraries(ninja PRIVATE libninja libninja-re2c)
+  target_link_libraries(shuriken PRIVATE libshuriken libshuriken-re2c)
 
   if(WIN32)
     target_sources(shuriken PRIVATE windows/ninja.manifest)
-    target_sources(ninja PRIVATE windows/ninja.manifest)
   endif()
 
-  option(NINJA_CLANG_TIDY "Run clang-tidy on source files" OFF)
-  if(NINJA_CLANG_TIDY)
-    set_target_properties(libninja-re2c libninja shuriken ninja PROPERTIES CXX_CLANG_TIDY "clang-tidy;--use-color")
+  option(SHURIKEN_CLANG_TIDY "Run clang-tidy on source files" OFF)
+  if(SHURIKEN_CLANG_TIDY)
+    set_target_properties(libshuriken-re2c libshuriken shuriken PROPERTIES CXX_CLANG_TIDY "clang-tidy;--use-color")
   endif()
 endif()
 
 option(SHURIKEN_BUILD_TESTS "Build zero-dependency shuriken_test and shuriken_bench" ON)
 if(SHURIKEN_BUILD_TESTS)
   add_executable(shuriken_test src/shuriken_test.cc)
-  target_link_libraries(shuriken_test PRIVATE libninja libninja-re2c)
+  target_link_libraries(shuriken_test PRIVATE libshuriken libshuriken-re2c)
   add_executable(shuriken_bench src/shuriken_bench.cc)
-  target_link_libraries(shuriken_bench PRIVATE libninja libninja-re2c)
+  target_link_libraries(shuriken_bench PRIVATE libshuriken libshuriken-re2c)
   if(WIN32)
     target_sources(shuriken_test PRIVATE windows/ninja.manifest)
     target_sources(shuriken_bench PRIVATE windows/ninja.manifest)
   endif()
 endif()
 
-# Adds browse mode into the ninja binary if it's supported by the host platform.
+# Adds browse mode into the shuriken binary if it's supported by the host platform.
 if(platform_supports_ninja_browse)
   # Inlines src/browse.py into the browse_py.h header, so that it can be included
   # by src/browse.cc
@@ -260,9 +260,9 @@ if(platform_supports_ninja_browse)
     VERBATIM
   )
 
-  if(NINJA_BUILD_BINARY)
-    target_compile_definitions(ninja PRIVATE NINJA_HAVE_BROWSE)
-    target_sources(ninja PRIVATE src/browse.cc)
+  if(SHURIKEN_BUILD_BINARY)
+    target_compile_definitions(shuriken PRIVATE NINJA_HAVE_BROWSE)
+    target_sources(shuriken PRIVATE src/browse.cc)
   endif()
   set_source_files_properties(src/browse.cc
     PROPERTIES
@@ -355,6 +355,6 @@ if(BUILD_TESTING)
   add_test(NAME NinjaTest COMMAND ninja_test)
 endif()
 
-if(NINJA_BUILD_BINARY)
-  install(TARGETS shuriken ninja)
+if(SHURIKEN_BUILD_BINARY)
+  install(TARGETS shuriken)
 endif()

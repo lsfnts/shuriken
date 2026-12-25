@@ -26,7 +26,7 @@
 
 namespace {
 void Explain(const char* msg, va_list ap) {
-  fputs("ninja explain: ", stderr);
+  fputs("shuriken explain: ", stderr);
   vfprintf(stderr, msg, ap);
   fputs("\n", stderr);
 }

@@ -238,7 +238,7 @@ void SubprocessSet::HandlePendingInterruption() {
   sigset_t pending;
   sigemptyset(&pending);
   if (sigpending(&pending) == -1) {
-    perror("ninja: sigpending");
+    perror("shuriken: sigpending");
     return;
   }
   if (sigismember(&pending, SIGINT))
@@ -368,7 +368,7 @@ SubprocessSet::WorkResult SubprocessSet::DoWork() {
   CheckConsoleProcessTerminated(&work_result);
   if (ret == -1) {
     if (errno != EINTR) {
-      perror("ninja: ppoll");
+      perror("shuriken: ppoll");
       return work_result;
     }
     return IsInterrupted() ? WorkResult::Interrupted : work_result;
@@ -443,7 +443,7 @@ SubprocessSet::WorkResult SubprocessSet::DoWork() {
   CheckConsoleProcessTerminated(&work_result);
   if (ret == -1) {
     if (errno != EINTR) {
-      perror("ninja: pselect");
+      perror("shuriken: pselect");
       return work_result;
     }
     return IsInterrupted() ? WorkResult::Interrupted : work_result;

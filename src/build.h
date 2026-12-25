@@ -241,6 +241,11 @@ struct BuildConfig {
   bool content_hash_cutoff = false;
   std::string cache_dir;
   bool cache_readonly = false;
+  bool cache_compress = false;
+  bool cache_hardlink = false;
+  bool graph_cache = false;
+  bool watch_mode = false;
+  int watch_debounce_ms = 75;
   uint64_t min_free_mem_bytes = 0;
   std::string trace_file;
 };
