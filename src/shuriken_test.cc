@@ -257,6 +257,36 @@ void TestRansCodec() {
   CHECK(shuriken::rans::DecompressWithHeader(comp_simd.data(), comp_simd.size(), &decomp));
   CHECK(decomp == rle);
 
+  // Data dominated by one byte value, which gives it a frequency close to the
+  // maximum. Every tier must decode it, and all must agree on the encoding.
+  uint64_t seed = 0x2545F4914F6CDD1DULL;
+  for (unsigned rarity : { 2u, 3u, 5u, 16u, 100u, 1000u, 4096u, 30000u }) {
+    for (size_t size : { size_t(4096), size_t(65536), size_t(200003) }) {
+      std::string skewed(size, 'A');
+      for (char& c : skewed) {
+        seed ^= seed >> 12; seed ^= seed << 25; seed ^= seed >> 27;
+        const uint64_t r = (seed * 2685821657736338717ULL) >> 32;
+        if (r % rarity == 0) c = static_cast<char>('a' + (r >> 16) % 7);
+      }
+      std::string reference;
+      CHECK(shuriken::rans::CompressWithHeaderTier(
+          skewed.data(), skewed.size(), &reference,
+          shuriken::simd::IsaTier::Scalar));
+      for (auto tier : { shuriken::simd::IsaTier::Scalar,
+                         shuriken::simd::IsaTier::SSE42,
+                         shuriken::simd::IsaTier::AVX2,
+                         shuriken::simd::IsaTier::AVX512 }) {
+        if (tier > shuriken::simd::ActiveIsaTier()) continue;
+        CHECK(shuriken::rans::CompressWithHeaderTier(
+            skewed.data(), skewed.size(), &comp_simd, tier));
+        CHECK(comp_simd == reference);
+        CHECK(shuriken::rans::DecompressWithHeaderTier(
+            reference.data(), reference.size(), &decomp, tier));
+        CHECK(decomp == skewed);
+      }
+    }
+  }
+
   // 3. Incompressible pseudo-random data -> fast abort returns false
   std::string rnd(8192, '\0');
   uint64_t x = 0x9E3779B97F4A7C15ULL;

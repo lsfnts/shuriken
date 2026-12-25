@@ -40,7 +40,11 @@ namespace {
 inline constexpr uint32_t kProbBits = 12;
 inline constexpr uint32_t kProbScale = 1u << kProbBits;        // 4096
 inline constexpr uint32_t kProbMask = kProbScale - 1u;         // 4095
-inline constexpr uint32_t kRansL = 1u << 16;                   // 65536
+// States are kept in [kRansL, kRansL << 16) = [2^15, 2^31). They must stay below
+// 2^31: the reciprocal in EncSym is rounded up, and only exact for such states.
+inline constexpr uint32_t kRansL = 1u << 15;                   // 32768
+// A symbol can be encoded without renormalizing if state < freq << kMaxStateShift.
+inline constexpr int kMaxStateShift = 15 - kProbBits + 16;     // 19
 inline constexpr size_t kNumLanes = 16;
 inline constexpr size_t kChunkSize = 65536;                    // 64 KiB independent blocks
 
@@ -168,7 +172,7 @@ class RansThreadPool {
 struct EncSym {
   uint32_t freq;       // 1..4095
   uint32_t start;      // 0..4095
-  uint32_t max_state;  // freq << 20
+  uint32_t max_state;  // freq << kMaxStateShift
   uint32_t rcp_freq;   // exact reciprocal multiplier
   uint32_t rcp_shift;  // 31..43 (scalar), shift32 = rcp_shift - 32 (0..11 for f >= 2)
 };
@@ -394,7 +398,7 @@ void BuildEncodeTable(const uint16_t freqs[256], EncTables* enc) noexcept {
     }
     enc->sym[s].freq = f;
     enc->sym[s].start = cum;
-    enc->sym[s].max_state = f << 20;
+    enc->sym[s].max_state = f << kMaxStateShift;
     enc->sym[s].rcp_freq = rcp;
     enc->sym[s].rcp_shift = sh;
     enc->meta[s] = (sh32 << 24) | (cum << 12) | f;
@@ -643,7 +647,7 @@ uint16_t* EncodeAVX2_16(const uint8_t* src, size_t n_vec,
       const __m256i freq = _mm256_and_si256(meta_hi, v_mask12);
       const __m256i start = _mm256_and_si256(_mm256_srli_epi32(meta_hi, 12), v_mask12);
       const __m256i shift32 = _mm256_srli_epi32(meta_hi, 24);
-      const __m256i max_m1 = _mm256_sub_epi32(_mm256_slli_epi32(freq, 20), v_one);
+      const __m256i max_m1 = _mm256_sub_epi32(_mm256_slli_epi32(freq, kMaxStateShift), v_one);
 
       const __m256i need = _mm256_cmpgt_epi32(_mm256_xor_si256(s_hi, v_sign),
                                               _mm256_xor_si256(max_m1, v_sign));
@@ -677,7 +681,7 @@ uint16_t* EncodeAVX2_16(const uint8_t* src, size_t n_vec,
       const __m256i freq = _mm256_and_si256(meta_lo, v_mask12);
       const __m256i start = _mm256_and_si256(_mm256_srli_epi32(meta_lo, 12), v_mask12);
       const __m256i shift32 = _mm256_srli_epi32(meta_lo, 24);
-      const __m256i max_m1 = _mm256_sub_epi32(_mm256_slli_epi32(freq, 20), v_one);
+      const __m256i max_m1 = _mm256_sub_epi32(_mm256_slli_epi32(freq, kMaxStateShift), v_one);
 
       const __m256i need = _mm256_cmpgt_epi32(_mm256_xor_si256(s_lo, v_sign),
                                               _mm256_xor_si256(max_m1, v_sign));
@@ -814,7 +818,7 @@ uint16_t* EncodeAVX512_16(const uint8_t* src, size_t n_vec,
     const __m512i v_freq = _mm512_and_si512(v_meta, v_mask12);
     const __m512i v_start = _mm512_and_si512(_mm512_srli_epi32(v_meta, 12), v_mask12);
     const __m512i v_shift32 = _mm512_srli_epi32(v_meta, 24);
-    const __m512i v_max = _mm512_slli_epi32(v_freq, 20);
+    const __m512i v_max = _mm512_slli_epi32(v_freq, kMaxStateShift);
 
     const __mmask16 m = _mm512_cmpge_epu32_mask(state, v_max);
     const unsigned cnt = static_cast<unsigned>(std::popcount(static_cast<unsigned>(m)));

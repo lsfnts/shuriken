@@ -832,8 +832,14 @@ bool LocalActionCache::LookupAndRestore(const Edge* edge,
       bool rok = bsz > 0 && std::fread(cbuf.data(), 1, cbuf.size(), bf) == cbuf.size();
       std::fclose(bf);
       std::string raw;
-      if (!rok || !rans::DecompressWithHeader(cbuf.data(), cbuf.size(), &raw))
+      if (!rok || !rans::DecompressWithHeader(cbuf.data(), cbuf.size(), &raw)) {
+        // Remove the damaged blob, or it would never be stored again.
+        std::error_code ec;
+        fs::remove(bpath, ec);
+        std::lock_guard<std::mutex> lk(stats_mu_);
+        ++stats_.session_misses;
         return false;
+      }
       if (!AtomicWriteFile(co.path, raw.data(), raw.size(), err))
         return false;
     } else {
