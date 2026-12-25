@@ -37,8 +37,13 @@
 /.vscode/
 /.ccls-cache/
 
-# Qt Creator project files
-/CMakeLists.txt.user
+# Shuriken output
+.shuriken_digest
+.shuriken_graph
+
+# Meson subprojects are downloaded; only the wrap files are checked in
+/subprojects/*
+!/subprojects/*.wrap
 
 # clangd
 /.clangd/

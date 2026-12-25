@@ -31,8 +31,16 @@ namespace shuriken {
 
 namespace {
 
-constexpr char kDigestMagic[8] = {'S', 'H', 'U', 'R', 'D', 'G', '0', '1'};
-constexpr char kActionMagic[8] = {'S', 'H', 'U', 'R', 'A', 'C', '0', '1'};
+constexpr char kDigestMagic[8] = {'S', 'H', 'U', 'R', 'D', 'G', '0', '2'};
+constexpr char kActionMagic[8] = {'S', 'H', 'U', 'R', 'A', 'C', '0', '2'};
+
+// Subdirectories of the cache directory that belong to the cache.
+constexpr const char* kCacheSubdirs[] = {"actions", "blobs"};
+
+// Prefixes of the ContentDigestLog keys holding edge input signatures. They
+// start with a control character so that they cannot clash with file paths.
+constexpr char kManifestSignature[] = "\x01manifest:";
+constexpr char kAllInputsSignature[] = "\x01" "all:";
 
 template <typename T>
 void AppendPod(std::string& buf, const T& val) {
@@ -94,17 +102,102 @@ bool EnsureParentDirs(const std::string& file_path, std::string* err) {
   return true;
 }
 
+// Give `path` a current mtime. The time is taken from a freshly written file
+// because the system clock may be ahead of the one the filesystem uses.
+void TouchFile(const std::string& path) {
+  std::string tmp = MakeTempSibling(path);
+  FILE* f = std::fopen(tmp.c_str(), "wb");
+  if (!f)
+    return;
+  std::fputc('.', f);
+  std::fclose(f);
+  std::error_code ec;
+  fs::file_time_type now = fs::last_write_time(tmp, ec);
+  if (!ec)
+    fs::last_write_time(path, now, ec);
+  fs::remove(tmp, ec);
+}
+
+// Digest identifying the contents of `inputs` together with the exact version
+// of `outputs`. Fails if an input cannot be read.
+bool ComputeSignature(ContentDigestLog* log,
+                      std::vector<ContentDigestLog::FileState> inputs,
+                      const std::vector<ContentDigestLog::FileState>& outputs,
+                      simd::Digest128* out) {
+  std::sort(inputs.begin(), inputs.end(),
+            [](const auto& a, const auto& b) { return a.path < b.path; });
+  std::string material;
+  for (size_t i = 0; i < inputs.size(); ++i) {
+    if (i > 0 && inputs[i].path == inputs[i - 1].path)
+      continue;
+    simd::Digest128 digest;
+    if (!log->GetOrComputeDigest(inputs[i].path, inputs[i].mtime, &digest))
+      return false;
+    AppendString(material, inputs[i].path);
+    AppendPod(material, digest.lo);
+    AppendPod(material, digest.hi);
+  }
+  for (const auto& output : outputs) {
+    AppendString(material, output.path);
+    AppendPod(material, output.mtime);
+  }
+  *out = simd::ContentHash128(material.data(), material.size());
+  return true;
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------
 // ContentDigestLog
 // ---------------------------------------------------------------------------
 
+void ContentDigestLog::RecordEdgeInputs(
+    const std::vector<FileState>& outputs,
+    const std::vector<FileState>* manifest_inputs,
+    const std::vector<FileState>* all_inputs) {
+  if (outputs.empty())
+    return;
+  auto record = [&](const char* prefix, const std::vector<FileState>* inputs) {
+    const std::string key = prefix + outputs[0].path;
+    simd::Digest128 signature;
+    if (inputs && ComputeSignature(this, *inputs, outputs, &signature)) {
+      RecordDigest(key, 0, 0, signature);
+    } else {
+      std::unique_lock<std::shared_mutex> lock(mu_);
+      if (entries_.erase(key))
+        dirty_ = true;
+    }
+  };
+  record(kManifestSignature, manifest_inputs);
+  record(kAllInputsSignature, all_inputs);
+}
+
+bool ContentDigestLog::EdgeInputsMatch(const std::vector<FileState>& outputs,
+                                       const std::vector<FileState>& inputs) {
+  if (outputs.empty())
+    return false;
+  Entry manifest, all;
+  const bool has_manifest =
+      LookupPrevious(kManifestSignature + outputs[0].path, &manifest);
+  const bool has_all =
+      LookupPrevious(kAllInputsSignature + outputs[0].path, &all);
+  if (!has_manifest && !has_all)
+    return false;
+  simd::Digest128 current;
+  if (!ComputeSignature(this, inputs, outputs, &current))
+    return false;
+  return (has_manifest && manifest.digest == current) ||
+         (has_all && all.digest == current);
+}
+
 bool ContentDigestLog::HashFile(const std::string& path,
                                 simd::Digest128* out_digest,
                                 uint64_t* out_size,
                                 std::string* err) {
-  FILE* f = std::fopen(path.c_str(), "rb");
+  // POSIX allows opening a directory, but reports a nonsensical size for it.
+  std::error_code type_ec;
+  FILE* f = fs::is_regular_file(path, type_ec) ? std::fopen(path.c_str(), "rb")
+                                               : nullptr;
   if (!f) {
     if (err)
       *err = "fopen(" + path + ") failed";
@@ -315,17 +408,14 @@ bool ContentDigestLog::GetOrComputeDigest(const std::string& path,
     }
   }
 
-  // Fast path: if mtime is positive and matches cached mtime, verify file size
-  // cheaply and skip reading the file completely!
+  // Fast path: like the rest of Ninja, trust that a file with an unchanged mtime
+  // is unchanged. This is called for every header of every edge, so it must not
+  // touch the disk.
   if (had_prev && mtime > 0 && prev.mtime == mtime) {
-    std::error_code ec;
-    uint64_t cur_size = fs::file_size(path, ec);
-    if (!ec && cur_size == prev.size) {
-      *out_digest = prev.digest;
-      if (content_changed)
-        *content_changed = false;
-      return true;
-    }
+    *out_digest = prev.digest;
+    if (content_changed)
+      *content_changed = false;
+    return true;
   }
 
   // Slow path: hash file contents with SIMD ContentHash128.
@@ -438,7 +528,28 @@ bool LocalActionCache::IsEdgeCacheable(const Edge* edge) {
     return false;
   if (edge->GetBindingBool("shuriken_nocache"))
     return false;
+  // Without `deps`, headers listed in the depfile are unknown when the command
+  // finishes, so changes to them could not be noticed.
+  if (edge->GetBinding("deps").empty() && !edge->GetUnescapedDepfile().empty())
+    return false;
   return true;
+}
+
+void LocalActionCache::DetachHardlink(const std::string& path) {
+  std::error_code ec;
+  if (fs::hard_link_count(path, ec) <= 1 || ec)
+    return;
+  const fs::file_time_type mtime = fs::last_write_time(path, ec);
+  if (ec)
+    return;
+  const std::string tmp = MakeTempSibling(path);
+  fs::copy_file(path, tmp, ec);
+  if (!ec)
+    fs::last_write_time(tmp, mtime, ec);
+  if (!ec)
+    fs::rename(tmp, path, ec);
+  if (ec)
+    fs::remove(tmp, ec);
 }
 
 std::string LocalActionCache::BlobPath(const simd::Digest128& digest) const {
@@ -543,13 +654,18 @@ bool LocalActionCache::ComputeActionKey(const Edge* edge,
                                         simd::Digest128* out_key,
                                         std::string* err) {
   METRIC_RECORD("CAS ComputeActionKey");
+  if (!digest_log)
+    digest_log = &own_digests_;
   std::string material;
   material.reserve(1024);
   AppendPod(material, command_hash);
 
   // Collect explicit + implicit inputs (excluding order-only inputs, which do
-  // not affect output content semantics in Ninja).
-  const size_t regular_inputs = edge->inputs_.size() - edge->order_only_deps_;
+  // not affect output content semantics in Ninja). Headers loaded from the deps
+  // log are excluded too: they are absent in a fresh build tree, and the key
+  // must be the same there.
+  const size_t regular_inputs = edge->inputs_.size() - edge->order_only_deps_ -
+                                edge->loaded_deps_;
   std::vector<const Node*> sorted_inputs;
   sorted_inputs.reserve(regular_inputs);
   for (size_t i = 0; i < regular_inputs; ++i) {
@@ -559,22 +675,16 @@ bool LocalActionCache::ComputeActionKey(const Edge* edge,
             [](const Node* a, const Node* b) { return a->path() < b->path(); });
 
   for (const Node* n : sorted_inputs) {
-    TimeStamp mtime = n->mtime();
-    if (mtime <= 0 && disk) {
-      std::string stat_err;
-      mtime = disk->Stat(n->path(), &stat_err);
-    }
+    // Node::mtime() is from the initial scan, but this build may have
+    // regenerated the input since.
+    std::string stat_err;
+    TimeStamp mtime = disk ? disk->Stat(n->path(), &stat_err) : n->mtime();
     if (mtime <= 0)
       return false;  // Missing input -> cannot compute valid cache key.
 
     simd::Digest128 d;
-    if (digest_log) {
-      if (!digest_log->GetOrComputeDigest(n->path(), mtime, &d, nullptr, err))
-        return false;
-    } else {
-      if (!ContentDigestLog::HashFile(n->path(), &d, nullptr, err))
-        return false;
-    }
+    if (!digest_log->GetOrComputeDigest(n->path(), mtime, &d, nullptr, err))
+      return false;
     AppendString(material, n->path());
     AppendPod(material, d.lo);
     AppendPod(material, d.hi);
@@ -597,10 +707,13 @@ bool LocalActionCache::LookupAndRestore(const Edge* edge,
                                         const simd::Digest128& action_key,
                                         DiskInterface* disk,
                                         ContentDigestLog* digest_log,
-                                        std::vector<std::string>* restored_deps,
+                                        std::vector<FileState>* restored_deps,
+                                        std::string* command_output,
                                         int64_t* saved_elapsed_ms,
                                         std::string* err) {
   METRIC_RECORD("CAS Lookup");
+  if (!digest_log)
+    digest_log = &own_digests_;
   std::string apath = ActionPath(action_key);
   FILE* f = std::fopen(apath.c_str(), "rb");
   if (!f) {
@@ -662,22 +775,32 @@ bool LocalActionCache::LookupAndRestore(const Edge* edge,
     }
   }
 
+  std::string cached_output;
   uint32_t dep_count = 0;
-  if (!ReadPod(p, end, &dep_count)) {
+  if (!ReadString(p, end, &cached_output) || !ReadPod(p, end, &dep_count)) {
     std::lock_guard<std::mutex> lk(stats_mu_);
     ++stats_.session_misses;
     return false;
   }
-  std::vector<std::string> deps;
-  deps.reserve(dep_count);
+  std::vector<FileState> deps;
   for (uint32_t i = 0; i < dep_count; ++i) {
-    std::string dp;
-    if (!ReadString(p, end, &dp)) {
+    TimeStamp mtime = 0;
+    std::string dp, stat_err;
+    simd::Digest128 stored, current;
+    bool dep_ok = ReadString(p, end, &dp) && ReadPod(p, end, &stored.lo) &&
+                  ReadPod(p, end, &stored.hi);
+    // The entry is only valid for the header contents it was built from.
+    if (dep_ok) {
+      mtime = disk ? disk->Stat(dp, &stat_err) : 0;
+      dep_ok = digest_log->GetOrComputeDigest(dp, mtime, &current) &&
+               current == stored;
+    }
+    if (!dep_ok) {
       std::lock_guard<std::mutex> lk(stats_mu_);
       ++stats_.session_misses;
       return false;
     }
-    deps.push_back(std::move(dp));
+    deps.push_back({ std::move(dp), mtime });
   }
 
   // Materialize all outputs (auto-detecting rANS-compressed SHKR blobs vs raw).
@@ -717,9 +840,26 @@ bool LocalActionCache::LookupAndRestore(const Edge* edge,
       if (!CopyOrHardlinkFile(bpath, co.path, allow_hardlink_, err)) {
         return false;
       }
+      // Copies and hardlinks carry the blob's old mtime, which would make the
+      // output look older than its inputs.
+      TouchFile(co.path);
     }
+
+    // Never trust a blob that was damaged or modified through a hardlink.
+    simd::Digest128 restored;
+    uint64_t restored_size = 0;
+    if (!ContentDigestLog::HashFile(co.path, &restored, &restored_size, err) ||
+        restored != co.digest || restored_size != co.size) {
+      std::error_code ec;
+      fs::remove(co.path, ec);
+      fs::remove(bpath, ec);
+      std::lock_guard<std::mutex> lk(stats_mu_);
+      ++stats_.session_misses;
+      return false;
+    }
+
     bytes_restored += co.size;
-    if (digest_log && disk) {
+    if (disk) {
       std::string serr;
       TimeStamp new_mtime = disk->Stat(co.path, &serr);
       if (new_mtime > 0)
@@ -729,6 +869,8 @@ bool LocalActionCache::LookupAndRestore(const Edge* edge,
 
   if (restored_deps)
     *restored_deps = std::move(deps);
+  if (command_output)
+    *command_output = std::move(cached_output);
   if (saved_elapsed_ms)
     *saved_elapsed_ms = elapsed_ms;
 
@@ -744,12 +886,15 @@ bool LocalActionCache::LookupAndRestore(const Edge* edge,
 
 bool LocalActionCache::Store(const Edge* edge,
                              const simd::Digest128& action_key,
-                             const std::vector<std::string>& dep_paths,
+                             const std::vector<FileState>& deps,
+                             const std::string& command_output,
                              int64_t elapsed_ms,
                              ContentDigestLog* digest_log,
                              std::string* err) {
   if (read_only_ || cache_dir_.empty())
     return true;
+  if (!digest_log)
+    digest_log = &own_digests_;
 
   METRIC_RECORD("CAS Store");
   std::string meta;
@@ -790,20 +935,23 @@ bool LocalActionCache::Store(const Edge* edge,
           return false;
       }
     }
-    if (digest_log && o->mtime() > 0) {
-      digest_log->RecordDigest(o->path(), o->mtime(), sz, d);
-    }
-
     AppendString(meta, o->path());
     AppendPod(meta, d.lo);
     AppendPod(meta, d.hi);
     AppendPod(meta, sz);
   }
 
-  uint32_t dep_count = static_cast<uint32_t>(dep_paths.size());
+  AppendString(meta, command_output);
+  uint32_t dep_count = static_cast<uint32_t>(deps.size());
   AppendPod(meta, dep_count);
-  for (const auto& dp : dep_paths)
-    AppendString(meta, dp);
+  for (const auto& dep : deps) {
+    simd::Digest128 d;
+    if (!digest_log->GetOrComputeDigest(dep.path, dep.mtime, &d, nullptr, err))
+      return false;
+    AppendString(meta, dep.path);
+    AppendPod(meta, d.lo);
+    AppendPod(meta, d.hi);
+  }
 
   if (!AtomicWriteFile(ActionPath(action_key), meta.data(), meta.size(), err))
     return false;
@@ -861,12 +1009,15 @@ bool LocalActionCache::GarbageCollect(uint64_t max_bytes,
   std::vector<FileRec> files;
   uint64_t total = 0;
 
-  for (const auto& entry : fs::recursive_directory_iterator(cache_dir_, ec)) {
-    if (entry.is_regular_file(ec)) {
-      uint64_t sz = entry.file_size(ec);
-      auto mt = entry.last_write_time(ec);
-      files.push_back(FileRec{entry.path(), sz, mt});
-      total += sz;
+  for (const char* sub : kCacheSubdirs) {
+    for (const auto& entry :
+         fs::recursive_directory_iterator(fs::path(cache_dir_) / sub, ec)) {
+      if (entry.is_regular_file(ec)) {
+        uint64_t sz = entry.file_size(ec);
+        auto mt = entry.last_write_time(ec);
+        files.push_back(FileRec{entry.path(), sz, mt});
+        total += sz;
+      }
     }
   }
   if (total <= max_bytes)
@@ -895,12 +1046,18 @@ bool LocalActionCache::Clear(uint64_t* removed_files, std::string* err) const {
   std::error_code ec;
   if (!fs::exists(cache_dir_, ec))
     return true;
-  uint64_t count = fs::remove_all(cache_dir_, ec);
-  if (ec) {
-    if (err)
-      *err = "remove_all(" + cache_dir_ + "): " + ec.message();
-    return false;
+  uint64_t count = 0;
+  for (const char* sub : kCacheSubdirs) {
+    const fs::path dir = fs::path(cache_dir_) / sub;
+    const auto removed = fs::remove_all(dir, ec);
+    if (ec) {
+      if (err)
+        *err = "remove_all(" + dir.string() + "): " + ec.message();
+      return false;
+    }
+    count += removed;
   }
+  fs::remove(cache_dir_, ec);  // Only succeeds if nothing else is in there.
   if (removed_files)
     *removed_files = count;
   return true;

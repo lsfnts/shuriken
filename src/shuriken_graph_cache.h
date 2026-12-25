@@ -27,11 +27,13 @@ bool SaveGraphSnapshot(const std::string& snapshot_path,
 /// the 128-bit SIMD integrity checksum matches.
 /// Returns true on cache HIT (state populated); returns false on MISS or
 /// invalidation (caller should fall back to ManifestParser).
+/// If `root_manifest` is not empty, only a snapshot of that manifest is a HIT.
 bool TryLoadGraphSnapshot(const std::string& snapshot_path,
                           State* state,
                           DiskInterface* disk,
                           std::vector<std::string>* out_manifest_files,
-                          std::string* err);
+                          std::string* err,
+                          const std::string& root_manifest = std::string());
 
 }  // namespace shuriken
 

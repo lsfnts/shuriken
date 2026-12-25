@@ -10,51 +10,51 @@ on:
 
 jobs:
   build:
-    runs-on: windows-latest
+    runs-on: ${{ matrix.os }}
+    env:
+      CC: clang-cl
+      CXX: clang-cl
+      CC_LD: lld-link
+      CXX_LD: lld-link
 
     strategy:
       fail-fast: false
       matrix:
         include:
-        - arch: 'x64'
+        - os: windows-latest
           suffix: ''
-        - arch: 'arm64'
+        - os: windows-11-arm
           suffix: 'arm64'
 
     steps:
     - uses: actions/checkout@v7
 
     - name: Install dependencies
-      run: choco install re2c
+      run: pip install meson ninja
 
-    - name: Build ninja
-      shell: bash
+    - name: Build and test (Debug)
       run: |
-        cmake -Bbuild -A ${{ matrix.arch }} -DCMAKE_COMPILE_WARNING_AS_ERROR=1
-        cmake --build build --parallel --config Debug
-        cmake --build build --parallel --config Release
+        meson setup build-debug --vsenv --buildtype=debug
+        meson compile -C build-debug
+        meson test -C build-debug --print-errorlogs
 
-    - name: Test ninja (Debug)
-      if: matrix.arch != 'arm64'
-      run: .\ninja_test.exe
-      working-directory: build/Debug
+    - name: Build and test (Release)
+      run: |
+        meson setup build --vsenv -Db_lto=true
+        meson compile -C build
+        meson test -C build --print-errorlogs
 
-    - name: Test ninja (Release)
-      if: matrix.arch != 'arm64'
-      run: .\ninja_test.exe
-      working-directory: build/Release
-
-    - name: Create ninja archive
+    - name: Create archive
       shell: bash
       run: |
         mkdir artifact
-        7z a artifact/ninja-win${{ matrix.suffix }}.zip ./build/Release/ninja.exe
+        7z a artifact/shuriken-win${{ matrix.suffix }}.zip ./build/shuriken.exe
 
-    # Upload ninja binary archive as an artifact
+    # Upload binary archive as an artifact
     - name: Upload artifact
       uses: actions/upload-artifact@v7
       with:
-        name: ninja-binary-archives${{ matrix.suffix }}
+        name: shuriken-binary-archives${{ matrix.suffix }}
         path: artifact
 
     - name: Upload release asset
@@ -65,4 +65,4 @@ jobs:
         artifactContentType: "application/zip" # if empty defaults to raw
         replacesArtifacts: true # will update existing release assets if needed.
         omitBodyDuringUpdate: true # don't edit release body when published via webui
-        artifacts: ./artifact/ninja-win${{ matrix.suffix }}.zip # release asset
+        artifacts: ./artifact/shuriken-win${{ matrix.suffix }}.zip # release asset

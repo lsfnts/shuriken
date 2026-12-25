@@ -1,0 +1,2 @@
+option('tests', type: 'boolean', value: true,
+  description: 'Build the unit tests and benchmarks (downloads GoogleTest if it is not installed)')

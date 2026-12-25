@@ -324,7 +324,7 @@ def search_system_path(file_name: str) -> Optional[str]:  # type: ignore # Missi
     if os.path.exists(path):
       return path
 
-# Note that build settings are separately specified in CMakeLists.txt and
+# Note that build settings are separately specified in meson.build and
 # these lists should be kept in sync.
 if platform.is_msvc():
     if not search_system_path('cl.exe'):
@@ -614,7 +614,7 @@ if options.bootstrap:
 # or with the --gtest-source-dir command-line option.
 #
 # Do not try to look for an installed binary version, and link against it
-# because doing so properly is platform-specific (use the CMake build for
+# because doing so properly is platform-specific (use the Meson build for
 # this).
 if options.gtest_source_dir:
     gtest_src_dir = options.gtest_source_dir

@@ -432,7 +432,7 @@ bool RealDiskInterface::StatBatch(const std::vector<std::string>& paths,
   if (use_cache_) {
     // Phase 1: Collect unique uncached directories to enumerate in parallel.
     emhash8::HashMap<std::string, std::string> unique_dirs;
-    unique_dirs.reserve(n / 4 + 16);
+    unique_dirs.reserve(static_cast<uint32_t>(n / 4 + 16));
     std::vector<std::pair<std::string, std::string>> to_scan;
     {
       std::shared_lock<std::shared_mutex> rlock(cache_mu_);

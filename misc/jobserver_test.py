@@ -38,7 +38,7 @@ default_env = dict(os.environ)
 default_env.pop("NINJA_STATUS", None)
 default_env.pop("MAKEFLAGS", None)
 default_env["TERM"] = "dumb"
-NINJA_PATH = os.path.abspath("./ninja")
+NINJA_PATH = os.path.abspath("./shuriken")
 
 
 class BuildDir:
@@ -469,11 +469,11 @@ class JobserverTest(unittest.TestCase):
             )
             self.assertEqual(ret.returncode, 0)
             self.assertTrue(
-                "ninja: Creating jobserver pool for 2 parallel jobs" in ret.stdout,
+                "shuriken: Creating jobserver pool for 2 parallel jobs" in ret.stdout,
                 msg="Ninja failed to setup jobserver pool!",
             )
             self.assertTrue(
-                "ninja: Jobserver mode detected: " in ret.stdout,
+                "shuriken: Jobserver mode detected: " in ret.stdout,
                 msg="Ninja failed to setup jobserver client!",
             )
             max_overlaps = compute_max_overlapped_spans(b.path, task_count)

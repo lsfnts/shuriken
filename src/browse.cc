@@ -20,7 +20,11 @@
 #include <unistd.h>
 #include <vector>
 
-#include "build/browse_py.h"
+#if __has_include("build/browse_py.h")
+#include "build/browse_py.h"  // configure.py
+#else
+#include "browse_py.h"
+#endif
 
 using namespace std;
 

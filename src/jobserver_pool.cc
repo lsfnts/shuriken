@@ -67,7 +67,7 @@ class Win32JobserverPool : public JobserverPool {
     static int counter = 0;
     counter += 1;
     char name[64];
-    snprintf(name, sizeof(name), "ninja_jobserver_pool_%d_%d",
+    snprintf(name, sizeof(name), "ninja_jobserver_pool_%lu_%d",
              GetCurrentProcessId(), counter);
     return std::string(name);
   }

@@ -1,71 +1,44 @@
-# Ninja
+# Shuriken
 
-Ninja is a small build system with a focus on speed.
-https://ninja-build.org/
+Shuriken is a fork of [Ninja](https://ninja-build.org/), a small build system
+with a focus on speed. It reads the same `build.ninja` files and adds opt-in
+features such as a local action cache, content-hash early cutoff, a build graph
+cache and a watch mode. Run `shuriken -h` for all options.
 
-See [the manual](https://ninja-build.org/manual.html) or
+See [the Ninja manual](https://ninja-build.org/manual.html) or
 `doc/manual.asciidoc` included in the distribution for background
 and more details.
 
-Binaries for Linux, Mac and Windows are available on
-  [GitHub](https://github.com/ninja-build/ninja/releases).
-Run `./ninja -h` for Ninja help.
-
 Installation is not necessary because the only required file is the
-resulting ninja binary. However, to enable features like Bash
+resulting `shuriken` binary. However, to enable features like Bash
 completion and Emacs and Vim editing modes, some files in misc/ must be
 copied to appropriate locations.
 
 If you're interested in making changes to Ninja, read
 [CONTRIBUTING.md](CONTRIBUTING.md) first.
 
-## Building Ninja itself
+## Building Shuriken itself
 
-You can either build Ninja via the custom generator script written in Python or
-via CMake. For more details see
-[the wiki](https://github.com/ninja-build/ninja/wiki).
-
-### Python
-
-```
-./configure.py --bootstrap
-```
-
-This will generate the `ninja` binary and a `build.ninja` file you can now use
-to build Ninja with itself.
-
-If you have a GoogleTest source directory, you can build the tests
-by passing its path with `--gtest-source-dir=PATH` option, or the
-`GTEST_SOURCE_DIR` environment variable, e.g.:
+Shuriken is built with [Meson](https://mesonbuild.com/) 1.3 or later and a
+compiler with C++23 support:
 
 ```sh
-./configure.py --bootstrap --gtest-source-dir=/path/to/googletest
-./ninja all     # build ninja_test and other auxiliary binaries
-./ninja_test    # run the unit-test suite.
+meson setup build -Db_lto=true
+meson compile -C build
 ```
 
-Use the CMake build below if you want to use a preinstalled binary
-version of the library.
+The `shuriken` binary will now be inside the `build` directory (you can choose
+any other name you like). Set `CC=clang CXX=clang++` during `meson setup` to
+build with LLVM.
 
-### CMake
+To run the unit and end-to-end tests:
 
-To build the ninja binary without building the unit tests, disable test building
-by setting `BUILD_TESTING` to `OFF`:
-
-```
-cmake -Bbuild-cmake -DBUILD_TESTING=OFF
-cmake --build build-cmake
+```sh
+meson test -C build
 ```
 
-The `ninja` binary will now be inside the `build-cmake` directory (you can
-choose any other name you like).
-
-To run the unit tests, omit the `-DBUILD_TESTING=OFF` option, and after
-building, run:
-
-```
-build-cmake/ninja_test
-```
+GoogleTest is downloaded if it is not installed. Pass `-Dtests=false` to
+`meson setup` to build only the `shuriken` binary.
 
 ## Generating documentation
 

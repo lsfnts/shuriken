@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-"""Runs ./ninja and checks if the output is correct.
+"""Runs ./shuriken and checks if the output is correct.
 
 In order to simulate a smart terminal it uses the 'script' command.
 """
@@ -21,7 +21,7 @@ default_env = dict(os.environ)
 default_env.pop('NINJA_STATUS', None)
 default_env.pop('CLICOLOR_FORCE', None)
 default_env['TERM'] = ''
-NINJA_PATH = os.path.abspath('./ninja')
+NINJA_PATH = os.path.abspath('./shuriken')
 
 def remove_non_visible_lines(raw_output: bytes) -> str:
   # When running in a smart terminal, Ninja uses CR (\r) to
@@ -283,7 +283,7 @@ build zoo: touch bar
 
                 self.assertEqual(
                     output.strip(),
-                    "ninja: warning: build log version is too old; starting over"
+                    "shuriken: warning: build log version is too old; starting over"
                 )
             except subprocess.CalledProcessError as err:
                 self.fail("non-zero exit code with: " + err.output)
@@ -316,7 +316,7 @@ build success: CUSTOM_COMMAND
             plan, '124',
             f'''[1/1] {py} -c 'exit(124)'
 FAILED: [code=124] 124 \n{py} -c 'exit(124)'
-ninja: build stopped: subcommand failed.
+shuriken: build stopped: subcommand failed.
 ''',
             exit_code=124, env=env,
         )
@@ -324,26 +324,26 @@ ninja: build stopped: subcommand failed.
             plan, '127',
             f'''[1/1] {py} -c 'exit(127)'
 FAILED: [code=127] 127 \n{py} -c 'exit(127)'
-ninja: build stopped: subcommand failed.
+shuriken: build stopped: subcommand failed.
 ''',
             exit_code=127, env=env,
         )
         self._test_expected_error(
             plan, '130',
-            'ninja: build stopped: interrupted by user.\n',
+            'shuriken: build stopped: interrupted by user.\n',
             exit_code=130, env=env,
         )
         self._test_expected_error(
             plan, '137',
             f'''[1/1] {py} -c 'exit(137)'
 FAILED: [code=137] 137 \n{py} -c 'exit(137)'
-ninja: build stopped: subcommand failed.
+shuriken: build stopped: subcommand failed.
 ''',
             exit_code=137, env=env,
         )
         self._test_expected_error(
             plan, 'non-existent-target',
-            "ninja: error: unknown target 'non-existent-target'\n",
+            "shuriken: error: unknown target 'non-existent-target'\n",
             exit_code=1, env=env,
         )
         self._test_expected_error(
@@ -352,7 +352,7 @@ ninja: build stopped: subcommand failed.
 FAILED: [code=127] 127 \n{py} -c 'exit(127)'
 [2/2] sleep 0.3; echo success
 success
-ninja: build stopped: subcommand failed.
+shuriken: build stopped: subcommand failed.
 ''',
             exit_code=127, env=env,
         )
@@ -373,8 +373,8 @@ ninja: build stopped: subcommand failed.
             self.assertTrue(os.path.isfile(os.path.join(b.d.name, "somewhere_else", "out.d")))
 
     def test_status(self) -> None:
-        self.assertEqual(run(''), 'ninja: no work to do.\n')
-        self.assertEqual(run('', pipe=True), 'ninja: no work to do.\n')
+        self.assertEqual(run(''), 'shuriken: no work to do.\n')
+        self.assertEqual(run('', pipe=True), 'shuriken: no work to do.\n')
         self.assertEqual(run('', flags='--quiet'), '')
 
     def test_ninja_status_default(self) -> None:
@@ -408,11 +408,11 @@ ninja: build stopped: subcommand failed.
         'Does --status fail clearly on an unknown variable?'
         self._test_expected_error(
             Output.BUILD_SIMPLE_ECHO, "--status '$nope '",
-            "ninja: fatal: unknown variable 'nope' in --status format\n")
+            "shuriken: fatal: unknown variable 'nope' in --status format\n")
 
     def test_entering_directory_on_stdout(self) -> None:
         output = run(Output.BUILD_SIMPLE_ECHO, flags='-C$PWD', pipe=True)
-        self.assertEqual(output.splitlines()[0][:25], "ninja: Entering directory")
+        self.assertEqual(output.splitlines()[0][:28], "shuriken: Entering directory")
 
     def test_tool_inputs(self) -> None:
         plan = '''
@@ -508,7 +508,7 @@ build out4 : cat in4
 
 
         self._test_expected_error(plan, '-t compdb-targets',
-'''ninja: error: compdb-targets expects the name of at least one target
+'''shuriken: error: compdb-targets expects the name of at least one target
 usage: ninja -t compdb [-hx] target [targets]
 
 options:
@@ -517,10 +517,10 @@ options:
 ''')
 
         self._test_expected_error(plan, '-t compdb-targets in1',
-            "ninja: fatal: 'in1' is not a target (i.e. it is not an output of any `build` statement)\n")
+            "shuriken: fatal: 'in1' is not a target (i.e. it is not an output of any `build` statement)\n")
 
         self._test_expected_error(plan, '-t compdb-targets nonexistent_target',
-            "ninja: fatal: unknown target 'nonexistent_target'\n")
+            "shuriken: fatal: unknown target 'nonexistent_target'\n")
 
 
         with BuildDir(plan) as b:
@@ -611,17 +611,17 @@ out3<TAB>in3
         with b:
             # The explain output is shown just before the relevant build:
             self.assertEqual(b.run('-v -d explain'), dedent('''\
-                ninja explain: .FORCE is dirty
+                shuriken explain: .FORCE is dirty
                 [1/3] [ -e input ] || touch input
-                ninja explain: input is dirty
+                shuriken explain: input is dirty
                 [2/3] cp input mid
-                ninja explain: mid is dirty
+                shuriken explain: mid is dirty
                 [3/3] cp mid output
                 '''))
-            # Don't print "ninja explain: XXX is dirty" for inputs that are
+            # Don't print "shuriken explain: XXX is dirty" for inputs that are
             # pruned from the graph by an earlier restat.
             self.assertEqual(b.run('-v -d explain'), dedent('''\
-                ninja explain: .FORCE is dirty
+                shuriken explain: .FORCE is dirty
                 [1/3] [ -e input ] || touch input
                 '''))
 
@@ -637,15 +637,15 @@ out3<TAB>in3
             default out
             ''')
         output1 = dedent('''\
-            ninja explain: output dd doesn't exist
+            shuriken explain: output dd doesn't exist
             [1/2] printf 'ninja_dyndep_version = 1\\nbuild out | out.imp: dyndep\\n' > dd
-            ninja explain: loading dyndep file 'dd'
-            ninja explain: output out doesn't exist
+            shuriken explain: loading dyndep file 'dd'
+            shuriken explain: output out doesn't exist
             [2/2] touch out out.imp
             ''')
         output2 = dedent('''\
-            ninja explain: loading dyndep file 'dd'
-            ninja: no work to do.
+            shuriken explain: loading dyndep file 'dd'
+            shuriken: no work to do.
             ''')
         with BuildDir(plan) as b:
             self.assertEqual(b.run('-v -d explain'), output1)
@@ -702,7 +702,7 @@ build stamp-2: touch || dd-2
             },
         )
         self.assertEqual(
-            actual_lines[2], "ninja: build stopped: multiple rules generate out."
+            actual_lines[2], "shuriken: build stopped: multiple rules generate out."
         )
 
     def test_issue_2681(self):

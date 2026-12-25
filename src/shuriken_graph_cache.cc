@@ -24,7 +24,7 @@ namespace shuriken {
 namespace {
 
 constexpr char kGraphMagic[8] = {'S', 'H', 'K', 'G', 'R', 'A', 'P', 'H'};
-constexpr uint32_t kGraphVersion = 1;
+constexpr uint32_t kGraphVersion = 2;
 
 template <typename T>
 inline void AppendPod(std::string& buf, const T& val) {
@@ -257,6 +257,8 @@ struct GraphCacheSerializer {
       AppendString(buf, e->pool_ ? e->pool_->name() : std::string());
       uint32_t eid = e->env_ ? env_to_id[e->env_] : 0;
       AppendPod(buf, eid);
+      uint8_t has_local_bindings = e->has_local_bindings_ ? 1 : 0;
+      AppendPod(buf, has_local_bindings);
 
       int32_t imp_deps = e->implicit_deps_;
       int32_t oo_deps = e->order_only_deps_;
@@ -331,7 +333,8 @@ struct GraphCacheSerializer {
                       State* state,
                       DiskInterface* disk,
                       std::vector<std::string>* out_manifest_files,
-                      std::string* err) {
+                      std::string* err,
+                      const std::string& root_manifest) {
     METRIC_RECORD("shuriken:graph-cache load");
     FILE* f = std::fopen(snapshot_path.c_str(), "rb");
     if (!f)
@@ -394,6 +397,9 @@ struct GraphCacheSerializer {
       mf_mtimes.push_back(mt);
       mf_sizes.push_back(fsz);
     }
+    // The root manifest is always loaded, and thus listed, first.
+    if (!root_manifest.empty() && mf_paths[0] != root_manifest)
+      return false;
 
     if (disk) {
       std::vector<TimeStamp> cur_mtimes;
@@ -497,9 +503,11 @@ struct GraphCacheSerializer {
       std::string rule_name;
       std::string pool_name;
       uint32_t env_id = 0;
+      uint8_t has_local_bindings = 0;
       int32_t imp_deps = 0, oo_deps = 0, imp_outs = 0;
       if (!ReadPod(p, end, &rule_env_id) || !ReadString(p, end, &rule_name) ||
           !ReadString(p, end, &pool_name) || !ReadPod(p, end, &env_id) ||
+          !ReadPod(p, end, &has_local_bindings) ||
           !ReadPod(p, end, &imp_deps) || !ReadPod(p, end, &oo_deps) ||
           !ReadPod(p, end, &imp_outs)) {
         return false;
@@ -512,6 +520,7 @@ struct GraphCacheSerializer {
 
       Edge* edge = state->AddEdge(rule);
       edge->env_ = envs[env_id];
+      edge->has_local_bindings_ = has_local_bindings != 0;
       edge->pool_ = pool_name.empty() ? &State::kDefaultPool
                                       : state->LookupPool(pool_name);
       if (!edge->pool_)
@@ -604,9 +613,10 @@ bool TryLoadGraphSnapshot(const std::string& snapshot_path,
                           State* state,
                           DiskInterface* disk,
                           std::vector<std::string>* out_manifest_files,
-                          std::string* err) {
+                          std::string* err,
+                          const std::string& root_manifest) {
   return GraphCacheSerializer::TryLoad(snapshot_path, state, disk,
-                                       out_manifest_files, err);
+                                       out_manifest_files, err, root_manifest);
 }
 
 }  // namespace shuriken

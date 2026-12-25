@@ -226,6 +226,21 @@ struct NinjaMain : public BuildLogUser {
   /// @return an exit code.
   ExitStatus RunBuild(int argc, char** argv, Status* status);
 
+  /// Find a source file that was modified since RunBuild() looked at it.
+  /// @return its path, or an empty string if there is none.
+  string FindChangedSource() const {
+    for (const auto& path_node : state_.paths_) {
+      const Node* node = path_node.second;
+      if (node->in_edge() || !node->status_known())
+        continue;
+      string err;
+      TimeStamp mtime = disk_interface_.Stat(node->path(), &err);
+      if (mtime != -1 && mtime != node->mtime())
+        return node->path();
+    }
+    return string();
+  }
+
   /// Dump the output requested by '-d stats'.
   void DumpMetrics();
 
@@ -2300,7 +2315,8 @@ NORETURN void real_main(int argc, char** argv) {
       std::string gc_err;
       if (shuriken::TryLoadGraphSnapshot(graph_cache_path, &ninja.state_,
                                          &ninja.disk_interface_,
-                                         &loaded_manifests, &gc_err)) {
+                                         &loaded_manifests, &gc_err,
+                                         options.input_file)) {
         loaded_from_graph_cache = true;
         if (config.verbosity >= BuildConfig::VERBOSE) {
           status->Info("loaded build graph from %s (%zu nodes, %zu edges)",
@@ -2378,24 +2394,30 @@ NORETURN void real_main(int argc, char** argv) {
       exit(result);
     }
 
-    // Shuriken resident --watch loop: keeps State, BuildLog, and DepsLog in RAM.
-    for (;;) {
-      ninja.start_time_millis_ = GetTimeMillis();
-      ExitStatus result = ninja.RunBuild(argc, argv, status);
-      if (g_metrics)
-        ninja.DumpMetrics();
+    // Shuriken --watch: build, wait for a change, then start over from the
+    // manifest so that edits to it are honored too.
+    ExitStatus result = ninja.RunBuild(argc, argv, status);
+    if (g_metrics)
+      ninja.DumpMetrics();
+    if (result == ExitInterrupted)
+      exit(result);
+    std::string changed_hint = ninja.FindChangedSource();
+    if (changed_hint.empty()) {
       status->Info("watch: waiting for file changes (last status=%d)...",
                    static_cast<int>(result));
-      std::string changed_hint, watch_err;
+      std::string watch_err;
       if (!shuriken::WaitForFilesystemChange(".", config.watch_debounce_ms,
                                              &changed_hint, &watch_err)) {
         status->Error("watch error: %s", watch_err.c_str());
         exit(1);
       }
-      status->Info("watch: change detected (%s), rebuilding...",
-                   changed_hint.empty() ? "fs" : changed_hint.c_str());
-      ninja.state_.Reset();
     }
+    status->Info("watch: change detected (%s), rebuilding...",
+                 changed_hint.empty() ? "fs" : changed_hint.c_str());
+    // The built-in pools outlive the State; a failed build leaves edges there.
+    State::kDefaultPool.Reset();
+    State::kConsolePool.Reset();
+    cycle = 0;
   }
 
   status->Error("manifest '%s' still dirty after %d tries, perhaps system time is not set",

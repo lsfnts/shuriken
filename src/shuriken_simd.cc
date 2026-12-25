@@ -479,8 +479,10 @@ Digest128 FinalizeContentHash(const uint8_t* p, size_t len, uint64_t seed,
          static_cast<uint64_t>(tail[rem - 1]);
   }
 
-  uint64_t h0 = MumMix(acc[0] ^ t0 ^ kS0, acc[1] ^ t1 ^ kS1);
-  uint64_t h1 = MumMix(acc[2] ^ t2 ^ kS2, acc[3] ^ t3 ^ kS3);
+  // Use other constants than the initial acc[] values: if they cancel out, a
+  // zero tail word multiplies the data in the other operand away.
+  uint64_t h0 = MumMix(acc[0] ^ t0 ^ kS1, acc[1] ^ t1 ^ kS2);
+  uint64_t h1 = MumMix(acc[2] ^ t2 ^ kS3, acc[3] ^ t3 ^ kS0);
 
   Digest128 out;
   out.lo = MumMix(h0 ^ static_cast<uint64_t>(len), h1 ^ kS0);

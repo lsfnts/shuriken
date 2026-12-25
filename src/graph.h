@@ -271,6 +271,9 @@ struct Edge {
   // #2 and #3 when we need to access the various subsets.
   int implicit_deps_ = 0;
   int order_only_deps_ = 0;
+  /// How many of the implicit deps came from a depfile or the deps log rather
+  /// than the manifest. They are the last ones before the order-only deps.
+  int loaded_deps_ = 0;
   bool is_implicit(size_t index) {
     return index >= inputs_.size() - order_only_deps_ - implicit_deps_ &&
         !is_order_only(index);

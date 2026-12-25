@@ -895,6 +895,13 @@ bool Builder::TryCacheHit(Edge* edge, bool* fatal_err, string* err) {
   if (!shuriken::LocalActionCache::IsEdgeCacheable(edge))
     return false;
 
+  // Taken before looking at any input, so that later edits are noticed by the
+  // next build even though they are older than the restored outputs.
+  std::string now_err;
+  const TimeStamp lookup_time = FilesystemNow(&now_err);
+  if (lookup_time == 0)
+    return false;
+
   std::string cmd = edge->EvaluateCommand(true);
   uint64_t cmd_hash = BuildLog::LogEntry::HashCommand(cmd);
   shuriken::simd::Digest128 action_key;
@@ -905,33 +912,21 @@ bool Builder::TryCacheHit(Edge* edge, bool* fatal_err, string* err) {
   }
 
   int64_t start_ms = GetTimeMillis() - start_time_millis_;
-  std::vector<std::string> restored_deps;
+  std::vector<shuriken::LocalActionCache::FileState> restored_deps;
+  std::string output;
   int64_t saved_ms = 0;
   std::string restore_err;
   if (!action_cache_->LookupAndRestore(edge, action_key, disk_interface_,
                                        content_digest_log_, &restored_deps,
-                                       &saved_ms, &restore_err)) {
-    // Cache miss: remember action_key so FinishCommand can store on success.
-    pending_cache_keys_[edge] = action_key;
+                                       &output, &saved_ms, &restore_err)) {
     return false;
   }
 
   int64_t end_ms = GetTimeMillis() - start_time_millis_;
   status_->BuildEdgeStarted(edge, start_ms);
-  status_->BuildEdgeFinished(edge, start_ms, end_ms, ExitSuccess, "");
+  status_->BuildEdgeFinished(edge, start_ms, end_ms, ExitSuccess, output);
   if (tracer_)
     tracer_->RecordEdge(edge, start_ms, end_ms, /*cache_hit=*/true);
-
-  TimeStamp record_mtime = 0;
-  for (Node* o : edge->outputs_) {
-    TimeStamp mt = disk_interface_->Stat(o->path(), err);
-    if (mt == -1) {
-      *fatal_err = true;
-      return false;
-    }
-    if (mt > record_mtime)
-      record_mtime = mt;
-  }
 
   if (!plan_.EdgeFinished(edge, Plan::kEdgeSucceeded, err)) {
     *fatal_err = true;
@@ -941,19 +936,22 @@ bool Builder::TryCacheHit(Edge* edge, bool* fatal_err, string* err) {
   if (scan_.build_log()) {
     if (!scan_.build_log()->RecordCommand(edge, static_cast<int>(start_ms),
                                           static_cast<int>(end_ms),
-                                          record_mtime)) {
+                                          lookup_time)) {
       *err = string("Error writing to build log: ") + strerror(errno);
       *fatal_err = true;
       return false;
     }
   }
 
-  std::string deps_type = edge->GetBinding("deps");
-  if (!deps_type.empty() && !restored_deps.empty() && scan_.deps_log()) {
-    std::vector<Node*> dep_nodes;
-    dep_nodes.reserve(restored_deps.size());
-    for (const auto& dp : restored_deps)
-      dep_nodes.push_back(state_->GetNode(dp, 0));
+  std::vector<Node*> dep_nodes;
+  std::vector<TimeStamp> dep_mtimes;
+  dep_nodes.reserve(restored_deps.size());
+  dep_mtimes.reserve(restored_deps.size());
+  for (const auto& dep : restored_deps) {
+    dep_nodes.push_back(state_->GetNode(dep.path, 0));
+    dep_mtimes.push_back(dep.mtime);
+  }
+  if (!edge->GetBinding("deps").empty() && scan_.deps_log()) {
     for (Node* o : edge->outputs_) {
       TimeStamp dm = disk_interface_->Stat(o->path(), err);
       if (dm == -1) {
@@ -967,7 +965,88 @@ bool Builder::TryCacheHit(Edge* edge, bool* fatal_err, string* err) {
       }
     }
   }
+  RecordContents(edge, dep_nodes, &dep_mtimes, lookup_time, nullptr, 0);
   return true;
+}
+
+TimeStamp Builder::FilesystemNow(string* err) {
+  disk_interface_->WriteFile(lock_file_path_, ".", false);
+  // It's necessary to write at least one byte to the lock file because
+  // otherwise, certain filesystems (e.g. tmpfs on macOS; AWS FSx mounted
+  // via NFS) expose a bug in their fopen() implementations where they
+  // fail to update the lock file's mtime. (POSIX requires that fopen()
+  // update the file's mtime when the mode is "wb".)
+  TimeStamp now = disk_interface_->Stat(lock_file_path_, err);
+  return now == -1 ? 0 : now;
+}
+
+void Builder::RecordContents(const Edge* edge,
+                             const std::vector<Node*>& deps_nodes,
+                             const std::vector<TimeStamp>* deps_mtimes,
+                             TimeStamp start, const std::string* store_output,
+                             int64_t elapsed_ms) {
+  const bool store = store_output && action_cache_ &&
+                     action_cache_->enabled() && !action_cache_->read_only() &&
+                     shuriken::LocalActionCache::IsEdgeCacheable(edge);
+  if (!store && !content_digest_log_)
+    return;
+
+  typedef std::vector<shuriken::ContentDigestLog::FileState> FileStates;
+  // Fails if a file is missing or may have changed after the command read it.
+  auto add_input = [&](const Node* node, TimeStamp mtime, FileStates* states) {
+    if (mtime <= 0 || mtime >= start)
+      return false;
+    states->push_back({ node->path(), mtime });
+    return true;
+  };
+  auto stat = [&](const Node* node) {
+    std::string stat_err;
+    return disk_interface_->Stat(node->path(), &stat_err);
+  };
+
+  FileStates manifest_inputs;
+  bool manifest_known = true;
+  const size_t manifest_input_count = edge->inputs_.size() -
+                                      edge->order_only_deps_ -
+                                      edge->loaded_deps_;
+  for (size_t i = 0; manifest_known && i < manifest_input_count; ++i) {
+    manifest_known = add_input(edge->inputs_[i], stat(edge->inputs_[i]),
+                               &manifest_inputs);
+  }
+
+  // Headers in a depfile without `deps` are only read by the next build.
+  bool all_known = manifest_known && (!edge->GetBinding("deps").empty() ||
+                                      edge->GetUnescapedDepfile().empty());
+  FileStates deps;
+  for (size_t i = 0; all_known && i < deps_nodes.size(); ++i) {
+    all_known = add_input(deps_nodes[i],
+                          deps_mtimes ? (*deps_mtimes)[i] : stat(deps_nodes[i]),
+                          &deps);
+  }
+
+  if (content_digest_log_) {
+    FileStates outputs;
+    for (const Node* o : edge->outputs_)
+      outputs.push_back({ o->path(), stat(o) });
+    FileStates all_inputs = manifest_inputs;
+    all_inputs.insert(all_inputs.end(), deps.begin(), deps.end());
+    content_digest_log_->RecordEdgeInputs(
+        outputs, manifest_known ? &manifest_inputs : nullptr,
+        all_known ? &all_inputs : nullptr);
+  }
+
+  if (!store || !all_known)
+    return;
+  // Failing to store is not an error; the edge is simply not cached.
+  std::string store_err;
+  shuriken::simd::Digest128 key;
+  const uint64_t cmd_hash =
+      BuildLog::LogEntry::HashCommand(edge->EvaluateCommand(true));
+  if (action_cache_->ComputeActionKey(edge, cmd_hash, content_digest_log_,
+                                      disk_interface_, &key, &store_err)) {
+    action_cache_->Store(edge, key, deps, *store_output, elapsed_ms,
+                         content_digest_log_, &store_err);
+  }
 }
 
 Node* Builder::AddTarget(const string& name, string* err) {
@@ -1190,20 +1269,16 @@ bool Builder::StartEdge(Edge* edge, string* err) {
        o != edge->outputs_.end(); ++o) {
     if (!disk_interface_->MakeDirs((*o)->path()))
       return false;
-    if (build_start == -1) {
-      disk_interface_->WriteFile(lock_file_path_, ".", false);
-      // It's necessary to write at least one byte to the lock file because
-      // otherwise, certain filesystems (e.g. tmpfs on macOS; AWS FSx mounted
-      // via NFS) expose a bug in their fopen() implementations where they
-      // fail to update the lock file's mtime. (POSIX requires that fopen()
-      // update the file's mtime when the mode is "wb".)
-      build_start = disk_interface_->Stat(lock_file_path_, err);
-      if (build_start == -1)
-        build_start = 0;
-    }
+    if (build_start == -1)
+      build_start = FilesystemNow(err);
   }
 
   edge->command_start_time_ = build_start;
+
+  if (action_cache_ && action_cache_->allow_hardlink() && !config_.dry_run) {
+    for (const Node* o : edge->outputs_)
+      shuriken::LocalActionCache::DetachHardlink(o->path());
+  }
 
   // Create depfile directory if needed.
   // XXX: this may also block; do we care?
@@ -1268,7 +1343,6 @@ bool Builder::FinishCommand(BuildResult::CommandCompleted& result,
 
   // The rest of this function only applies to successful commands.
   if (!result.success()) {
-    pending_cache_keys_.erase(edge);
     return plan_.EdgeFinished(edge, Plan::kEdgeFailed, err);
   }
 
@@ -1281,7 +1355,13 @@ bool Builder::FinishCommand(BuildResult::CommandCompleted& result,
     bool node_cleaned = false;
     record_mtime = edge->command_start_time_;
 
-    if (record_mtime == 0 || restat || generator || use_content_cutoff) {
+    // restat and generator rules must restat the outputs after the build
+    // has finished. if record_mtime == 0, then there was an error while
+    // attempting to touch/stat the temp file when the edge started and
+    // we should fall back to recording the outputs' current mtime in the
+    // log.
+    const bool record_output_mtime = record_mtime == 0 || restat || generator;
+    if (record_output_mtime || use_content_cutoff) {
       // Index access used: iterators may be invalidated.
       const size_t size = edge->outputs_.size();
       for (size_t i = 0; i < size; ++i) {
@@ -1289,16 +1369,21 @@ bool Builder::FinishCommand(BuildResult::CommandCompleted& result,
         TimeStamp new_mtime = disk_interface_->Stat(out_node->path(), err);
         if (new_mtime == -1)
           return false;
-        if (new_mtime > record_mtime)
+        if (record_output_mtime && new_mtime > record_mtime)
           record_mtime = new_mtime;
 
         bool unchanged = (out_node->mtime() == new_mtime && restat);
-        if (!unchanged && use_content_cutoff && new_mtime > 0) {
+        if (use_content_cutoff && new_mtime > 0) {
+          // The recorded digest only describes the output as it was before this
+          // command if it is for the version seen by the initial scan.
+          shuriken::ContentDigestLog::Entry before;
+          const bool known_before =
+              content_digest_log_->LookupPrevious(out_node->path(), &before) &&
+              before.mtime > 0 && before.mtime == out_node->mtime();
           shuriken::simd::Digest128 fresh;
-          bool changed = true;
-          if (content_digest_log_->GetOrComputeDigest(out_node->path(), new_mtime,
-                                                      &fresh, &changed) &&
-              !changed) {
+          if (content_digest_log_->GetOrComputeDigest(out_node->path(),
+                                                      new_mtime, &fresh) &&
+              known_before && fresh == before.digest) {
             unchanged = true;
           }
         }
@@ -1346,22 +1431,9 @@ bool Builder::FinishCommand(BuildResult::CommandCompleted& result,
     }
   }
 
-  // Shuriken: Store freshly built outputs & deps into Local CAS Action Cache.
-  if (action_cache_ && action_cache_->enabled() && !action_cache_->read_only() &&
-      !config_.dry_run) {
-    auto kit = pending_cache_keys_.find(edge);
-    if (kit != pending_cache_keys_.end()) {
-      shuriken::simd::Digest128 key = kit->second;
-      pending_cache_keys_.erase(kit);
-      std::vector<std::string> dep_paths;
-      dep_paths.reserve(deps_nodes.size());
-      for (const Node* dn : deps_nodes)
-        dep_paths.push_back(dn->path());
-      std::string store_err;
-      action_cache_->Store(edge, key, dep_paths,
-                           end_time_millis - start_time_millis,
-                           content_digest_log_, &store_err);
-    }
+  if (!config_.dry_run) {
+    RecordContents(edge, deps_nodes, nullptr, edge->command_start_time_,
+                   &result.output, end_time_millis - start_time_millis);
   }
 
   return true;

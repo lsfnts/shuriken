@@ -64,6 +64,12 @@ struct Pool {
   /// Pool will add zero or more edges to the ready_queue
   void RetrieveReadyEdges(EdgePriorityQueue* ready_queue);
 
+  /// Forget all scheduled and delayed edges, e.g. after an aborted build.
+  void Reset() {
+    current_use_ = 0;
+    delayed_.clear();
+  }
+
   /// Dump the Pool and its edges (useful for debugging).
   void Dump() const;
 

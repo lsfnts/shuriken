@@ -24,7 +24,7 @@ namespace shuriken {
 /// (mtime, file_size, 128-bit content hash).
 ///
 /// Enables:
-/// 1) Zero-I/O fast path when (mtime, size) is unchanged.
+/// 1) Zero-I/O fast path when the mtime is unchanged.
 /// 2) Content-hash early cutoff: when a file is touched or regenerated with
 ///    identical bytes (mtime changed, content hash unchanged), downstream
 ///    rebuilds are skipped automatically.
@@ -58,6 +58,24 @@ class ContentDigestLog {
   void RecordDigest(const std::string& path, TimeStamp mtime, uint64_t size,
                     simd::Digest128 digest);
 
+  struct FileState {
+    std::string path;
+    TimeStamp mtime = 0;
+  };
+
+  /// Remember the input contents an edge's outputs were just built from.
+  /// `manifest_inputs` are the inputs known from the manifest alone, and
+  /// `all_inputs` additionally holds the discovered headers. Either may be null
+  /// when its contents at command start are not known.
+  void RecordEdgeInputs(const std::vector<FileState>& outputs,
+                        const std::vector<FileState>* manifest_inputs,
+                        const std::vector<FileState>* all_inputs);
+
+  /// True iff `outputs` are untouched since RecordEdgeInputs() and were built
+  /// from exactly the current contents of `inputs`.
+  bool EdgeInputsMatch(const std::vector<FileState>& outputs,
+                       const std::vector<FileState>& inputs);
+
   /// Parallel batch pre-hashing of (path, mtime) pairs using AdaptiveThreadCount.
   /// Populates the digest table for any files not already cached at the same mtime.
   /// Returns number of files newly hashed.
@@ -85,6 +103,8 @@ class ContentDigestLog {
 /// Thread-safe and atomic (writes to temp file then renames).
 class LocalActionCache {
  public:
+  using FileState = ContentDigestLog::FileState;
+
   struct Stats {
     uint64_t session_hits = 0;
     uint64_t session_misses = 0;
@@ -108,11 +128,13 @@ class LocalActionCache {
   const std::string& cache_dir() const { return cache_dir_; }
 
   /// Returns true if an edge is eligible for CAS caching
-  /// (non-phony, non-console, non-generator, non-empty outputs).
+  /// (non-phony, non-console, non-generator, non-empty outputs, and no depfile
+  /// whose headers would be invisible to the cache for lack of `deps`).
   static bool IsEdgeCacheable(const Edge* edge);
 
-  /// Compute deterministic 128-bit action key from command hash, sorted input
-  /// content digests, and sorted output paths.
+  /// Compute deterministic 128-bit action key from command hash, sorted manifest
+  /// input content digests, and sorted output paths. Discovered headers are not
+  /// part of the key; LookupAndRestore() verifies their contents instead.
   bool ComputeActionKey(const Edge* edge, uint64_t command_hash,
                         ContentDigestLog* digest_log,
                         const DiskInterface* disk,
@@ -121,19 +143,27 @@ class LocalActionCache {
 
   /// Try to restore all outputs (and recorded deps paths) for `edge` from CAS.
   /// Returns true on cache HIT (outputs materialized on disk), false on MISS.
+  /// `command_output` receives what the command printed when it really ran.
   bool LookupAndRestore(const Edge* edge, const simd::Digest128& action_key,
                         DiskInterface* disk,
                         ContentDigestLog* digest_log,
-                        std::vector<std::string>* restored_deps,
+                        std::vector<FileState>* restored_deps,
+                        std::string* command_output,
                         int64_t* saved_elapsed_ms,
                         std::string* err);
 
-  /// Store all outputs (and optional deps paths + elapsed_ms) into CAS.
+  /// Store all outputs, deps (with their content digests), the command's output
+  /// text and elapsed_ms into CAS.
   bool Store(const Edge* edge, const simd::Digest128& action_key,
-             const std::vector<std::string>& dep_paths,
+             const std::vector<FileState>& deps,
+             const std::string& command_output,
              int64_t elapsed_ms,
              ContentDigestLog* digest_log,
              std::string* err);
+
+  /// Give `path` its own copy of the data if it is hardlinked, so that a command
+  /// writing it in place cannot modify the cache or another build tree.
+  static void DetachHardlink(const std::string& path);
 
   /// Inspect on-disk cache statistics.
   Stats InspectDiskStats() const;
@@ -143,7 +173,7 @@ class LocalActionCache {
   bool GarbageCollect(uint64_t max_bytes, uint64_t* evicted_files,
                       uint64_t* freed_bytes, std::string* err) const;
 
-  /// Remove all entries from the cache directory.
+  /// Remove all cache entries. Unrelated files in the directory are left alone.
   bool Clear(uint64_t* removed_files, std::string* err) const;
 
  private:
@@ -154,6 +184,9 @@ class LocalActionCache {
                                  bool allow_hardlink, std::string* err);
   static bool AtomicWriteFile(const std::string& dst, const void* data,
                               size_t len, std::string* err);
+
+  /// In-memory digests used when the caller has no ContentDigestLog.
+  ContentDigestLog own_digests_;
 
   std::string cache_dir_;
   bool read_only_ = false;

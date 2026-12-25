@@ -349,7 +349,19 @@ private:
   shuriken::ContentDigestLog* content_digest_log_ = nullptr;
   shuriken::LocalActionCache* action_cache_ = nullptr;
   shuriken::BuildTracer* tracer_ = nullptr;
-  emhash8::HashMap<const Edge*, shuriken::simd::Digest128> pending_cache_keys_;
+
+  /// Remember what `edge` was built from, for content-hash early cutoff and the
+  /// action cache. Inputs modified at or after `start` are considered unknown.
+  /// `deps_mtimes` may hold the mtimes of `deps_nodes` if they are known.
+  /// `store_output` is the command's output, or null to not store the edge in
+  /// the action cache.
+  void RecordContents(const Edge* edge, const std::vector<Node*>& deps_nodes,
+                      const std::vector<TimeStamp>* deps_mtimes,
+                      TimeStamp start, const std::string* store_output,
+                      int64_t elapsed_ms);
+
+  /// @return the current time according to the filesystem, or 0 on error.
+  TimeStamp FilesystemNow(std::string* err);
 
   /// Try to satisfy `edge` from the LocalActionCache without spawning a process.
   /// Returns true if cache HIT (edge completed), false on MISS (caller should run).

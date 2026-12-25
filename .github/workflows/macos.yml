@@ -16,31 +16,33 @@ jobs:
     - uses: actions/checkout@v7
 
     - name: Install dependencies
-      run: brew install re2c
+      run: brew install meson ninja re2c
 
-    - name: Build ninja
+    - name: Build
       shell: bash
       env:
         MACOSX_DEPLOYMENT_TARGET: 10.15
+        CFLAGS: -arch arm64 -arch x86_64
+        CXXFLAGS: -arch arm64 -arch x86_64
+        LDFLAGS: -arch arm64 -arch x86_64
       run: |
-        cmake -Bbuild -GXcode '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64' -DCMAKE_COMPILE_WARNING_AS_ERROR=1
-        cmake --build build --config Release
+        meson setup build
+        meson compile -C build
 
-    - name: Test ninja (Release)
-      run: ./ninja_test
-      working-directory: build/Release
+    - name: Test
+      run: meson test -C build --print-errorlogs
 
-    - name: Create ninja archive
+    - name: Create archive
       shell: bash
       run: |
         mkdir artifact
-        7z a artifact/ninja-mac.zip ./build/Release/ninja
+        7z a artifact/shuriken-mac.zip ./build/shuriken
 
-    # Upload ninja binary archive as an artifact
+    # Upload binary archive as an artifact
     - name: Upload artifact
       uses: actions/upload-artifact@v7
       with:
-        name: ninja-binary-archives
+        name: shuriken-binary-archives
         path: artifact
 
     - name: Upload release asset
@@ -51,4 +53,4 @@ jobs:
         artifactContentType: "application/zip" # if empty defaults to raw
         replacesArtifacts: true # will update existing release assets if needed.
         omitBodyDuringUpdate: true # don't edit release body when published via webui
-        artifacts: ./artifact/ninja-mac.zip # release asset
+        artifacts: ./artifact/shuriken-mac.zip # release asset

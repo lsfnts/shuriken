@@ -137,9 +137,9 @@ class RecomputeOutputsDirtyCache {
   /// Returns true if dirty.
   bool Phony(Node* output, const Node* most_recent_input) const;
 
-  /// Shuriken: Returns true iff content-hash early cutoff is active and every
-  /// regular input newer than `ref_mtime` has an unchanged 128-bit content hash.
-  bool NewerInputsContentUnchanged(TimeStamp ref_mtime) const;
+  /// Shuriken: Returns true iff content-hash early cutoff is active and the
+  /// outputs were last built from the current contents of all regular inputs.
+  bool InputContentsUnchanged() const;
 
   const BuildLog* const buildLog_;
   OptionalExplanations& explanations_;
@@ -223,25 +223,16 @@ bool RecomputeOutputsDirtyCache::Phony(Node* output,
   return false;
 }
 
-bool RecomputeOutputsDirtyCache::NewerInputsContentUnchanged(
-    TimeStamp ref_mtime) const {
+bool RecomputeOutputsDirtyCache::InputContentsUnchanged() const {
   if (!digestLog_)
     return false;
+  std::vector<shuriken::ContentDigestLog::FileState> inputs, outputs;
   const size_t regular_inputs = edge_->inputs_.size() - edge_->order_only_deps_;
-  bool checked_any = false;
-  for (size_t i = 0; i < regular_inputs; ++i) {
-    const Node* inp = edge_->inputs_[i];
-    if (inp->mtime() <= ref_mtime)
-      continue;
-    checked_any = true;
-    shuriken::simd::Digest128 digest;
-    bool changed = true;
-    if (!digestLog_->GetOrComputeDigest(inp->path(), inp->mtime(), &digest,
-                                        &changed) || changed) {
-      return false;
-    }
-  }
-  return checked_any;
+  for (size_t i = 0; i < regular_inputs; ++i)
+    inputs.push_back({ edge_->inputs_[i]->path(), edge_->inputs_[i]->mtime() });
+  for (const Node* output : edge_->outputs_)
+    outputs.push_back({ output->path(), output->mtime() });
+  return digestLog_->EdgeInputsMatch(outputs, inputs);
 }
 
 #define IF_FIRSTRUN(cond)                                     \
@@ -273,7 +264,7 @@ bool RecomputeOutputsDirtyCache::RecomputeOutputDirty(
   // early cutoff proves all newer inputs have identical byte content).
   if (!used_restat && most_recent_input &&
       output->mtime() < most_recent_input->mtime()) {
-    if (NewerInputsContentUnchanged(output->mtime())) {
+    if (InputContentsUnchanged()) {
       explanations_.Record(output,
                            "shuriken early-cutoff: content unchanged for newer inputs of %s",
                            output->path().c_str());
@@ -303,7 +294,7 @@ bool RecomputeOutputsDirtyCache::RecomputeOutputDirty(
         return true;
       }
       if (most_recent_input && entry->mtime < most_recent_input->mtime()) {
-        if (NewerInputsContentUnchanged(entry->mtime)) {
+        if (InputContentsUnchanged()) {
           explanations_.Record(output,
                                "shuriken early-cutoff: content unchanged for newer inputs of %s",
                                output->path().c_str());
@@ -396,8 +387,12 @@ bool DependencyScan::PreStatTargets(const std::vector<Node*>& targets,
     paths.push_back(n->path());
 
   std::vector<TimeStamp> mtimes;
-  if (!disk_interface_->StatBatch(paths, &mtimes, err))
-    return false;
+  // This is only an optimization and may visit nodes that the real scan would
+  // not. Leave reporting errors to the scan.
+  std::string ignored_err;
+  (void)err;
+  if (!disk_interface_->StatBatch(paths, &mtimes, &ignored_err))
+    return true;
 
   for (size_t i = 0; i < to_stat.size(); ++i) {
     to_stat[i]->SetStatResult(mtimes[i]);
@@ -611,8 +606,11 @@ bool DependencyScan::RecomputeNodeDirty(Node* node, std::vector<Node*>* stack,
           return false;
 
         // only applicable if most_recent_input did change, any other criteria
-        // has already been checked.
-        if (!dirty && most_recent_input_previous != most_recent_input)
+        // has already been checked. With content hashing, a header may also be
+        // newer than the outputs but older than a manifest input that was
+        // merely touched.
+        if (!dirty && (most_recent_input_previous != most_recent_input ||
+                       content_digest_log_))
           dirty = recomputeOutputsDirty.depfile(most_recent_input);
       }
     } else if (!dep_loader_.LoadDepsTry(edge, err)) {
@@ -715,7 +713,7 @@ DependencyScan::RecomputeDirtyRestatInput(Edge* edge,
                                           std::vector<EdgeInputsRange>* cycle_detection_nodes,
                                           std::string* err) {
   RecomputeOutputsDirtyCache recomputeOutputsDirty(build_log(), explanations_,
-                                                   edge);
+                                                   edge, content_digest_log_);
   bool dirty = recomputeOutputsDirty.all(most_recent_input);
   if (dirty)
     return DirtyEdge::Empty(edge);
@@ -765,7 +763,7 @@ DependencyScan::RecomputeDirtyRestatInput(Edge* edge,
 
   // only applicable if most_recent_input did change, any other criteria
   // has already been checked.
-  if (most_recent_input_previous != most_recent_input)
+  if (most_recent_input_previous != most_recent_input || content_digest_log_)
     dirty = recomputeOutputsDirty.depfile(most_recent_input);
 
   if (!dirty)
@@ -1231,6 +1229,7 @@ vector<Node*>::iterator ImplicitDepLoader::PreallocateSpace(Edge* edge,
   edge->inputs_.insert(edge->inputs_.end() - edge->order_only_deps_,
                        (size_t)count, 0);
   edge->implicit_deps_ += count;
+  edge->loaded_deps_ += count;
   return edge->inputs_.end() - edge->order_only_deps_ - count;
 }
 

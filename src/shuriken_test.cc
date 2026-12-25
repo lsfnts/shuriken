@@ -146,6 +146,22 @@ void TestSimdCrossIsaParity() {
     CHECK(parsed == d_simd);
   }
 
+  // Every single-byte change must change both halves of the digest, also when
+  // the surrounding data is zero.
+  for (size_t sz = 1; sz <= 100; ++sz) {
+    for (char fill : { '\0', 'a' }) {
+      const std::string base(sz, fill);
+      const Digest128 base_digest = ContentHash128(base.data(), sz);
+      for (size_t i = 0; i < sz; ++i) {
+        std::string changed = base;
+        changed[i] = 'b';
+        const Digest128 digest = ContentHash128(changed.data(), sz);
+        CHECK(digest.lo != base_digest.lo);
+        CHECK(digest.hi != base_digest.hi);
+      }
+    }
+  }
+
   uint64_t val = 0;
   const char* s1 = "18446744073709551615\trest";
   CHECK(*ParseUint64Fast(s1, s1 + strlen(s1), &val) == '\t');
@@ -316,18 +332,32 @@ void TestLocalActionCacheCompressedAndHardlink() {
   uint64_t cmd_hash = BuildLog::LogEntry::HashCommand(edge->EvaluateCommand());
   CHECK(cache.ComputeActionKey(edge, cmd_hash, &digest_log, &disk, &key, &err));
 
-  std::vector<std::string> restored_deps;
+  std::vector<shuriken::LocalActionCache::FileState> restored_deps;
   int64_t saved_ms = 0;
-  CHECK(!cache.LookupAndRestore(edge, key, &disk, &digest_log, &restored_deps, &saved_ms, &err));
+  std::string output;
+  CHECK(!cache.LookupAndRestore(edge, key, &disk, &digest_log, &restored_deps,
+                                &output, &saved_ms, &err));
 
-  std::vector<std::string> deps = { "header_a.h", "header_b.h" };
-  CHECK(cache.Store(edge, key, deps, 125, &digest_log, &err));
+  std::vector<shuriken::LocalActionCache::FileState> deps;
+  for (const char* name : { "a.h", "b.h" }) {
+    const std::string path = (work / name).generic_string();
+    WriteTextFile(path, "header");
+    deps.push_back({ path, disk.Stat(path, &err) });
+  }
+  CHECK(cache.Store(edge, key, deps, "a warning", 125, &digest_log, &err));
   CHECK(cache.SessionStats().session_compressed_bytes_saved > 0);
 
   fs::remove(out_file);
-  CHECK(cache.LookupAndRestore(edge, key, &disk, &digest_log, &restored_deps, &saved_ms, &err));
+  CHECK(cache.LookupAndRestore(edge, key, &disk, &digest_log, &restored_deps,
+                               &output, &saved_ms, &err));
   CHECK(ReadTextFile(out_file) == payload);
-  CHECK(restored_deps == deps && saved_ms == 125);
+  CHECK(restored_deps.size() == 2 && restored_deps[1].path == deps[1].path);
+  CHECK(saved_ms == 125 && output == "a warning");
+
+  // A changed header must invalidate the entry.
+  WriteTextFile(deps[1].path, "changed header");
+  CHECK(!cache.LookupAndRestore(edge, key, &disk, &digest_log, &restored_deps,
+                                &output, &saved_ms, &err));
 
   uint64_t removed = 0;
   CHECK(cache.Clear(&removed, &err));

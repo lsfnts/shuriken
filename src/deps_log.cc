@@ -215,10 +215,9 @@ LoadStatus DepsLog::Load(const string& path, State* state, string* err) {
   int unique_dep_record_count = 0;
   int total_dep_record_count = 0;
   while (pos < total_len) {
-    if (total_len - pos < sizeof(unsigned)) {
-      read_failed = true;
+    // A partially written size field at the end of the file is treated as EOF.
+    if (total_len - pos < sizeof(unsigned))
       break;
-    }
     unsigned size = 0;
     memcpy(&size, base + pos, sizeof(size));
     pos += sizeof(size);

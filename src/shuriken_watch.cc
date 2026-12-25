@@ -9,8 +9,12 @@
 #ifdef _WIN32
 #include <windows.h>
 #elif defined(__linux__)
+#include <errno.h>
+#include <stdint.h>
 #include <sys/inotify.h>
 #include <unistd.h>
+
+#include <filesystem>
 #endif
 
 namespace shuriken {
@@ -26,8 +30,15 @@ bool IsIgnoredWatchPath(const std::string& path) noexcept {
       ends_with(".tmp")) {
     return true;
   }
-  if (path.find(".git") != std::string::npos)
-    return true;
+  // Ignore anything inside a ".git" directory, but not e.g. ".github".
+  for (size_t start = 0; start <= path.size();) {
+    size_t end = path.find_first_of("/\\", start);
+    if (end == std::string::npos)
+      end = path.size();
+    if (path.compare(start, end - start, ".git") == 0)
+      return true;
+    start = end + 1;
+  }
   return false;
 }
 
@@ -67,16 +78,17 @@ bool WaitForFilesystemChange(const std::string& root_dir,
         &bytes_returned,
         nullptr,
         nullptr);
-    if (!ok || bytes_returned == 0) {
+    if (!ok) {
       CloseHandle(hDir);
       if (err)
         *err = "ReadDirectoryChangesW failed";
       return false;
     }
 
-    bool relevant = false;
+    // Nothing is returned if there were too many changes for the buffer.
+    bool relevant = bytes_returned == 0;
     const char* ptr = buffer;
-    for (;;) {
+    while (!relevant) {
       const auto* info =
           reinterpret_cast<const FILE_NOTIFY_INFORMATION*>(ptr);
       int wlen = static_cast<int>(info->FileNameLength / sizeof(WCHAR));
@@ -114,14 +126,33 @@ bool WaitForFilesystemChange(const std::string& root_dir,
     return false;
   }
   std::string dir = root_dir.empty() ? "." : root_dir;
-  int wd = inotify_add_watch(fd, dir.c_str(),
-                             IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_DELETE);
-  if (wd < 0) {
+  const uint32_t mask = IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_DELETE;
+  if (inotify_add_watch(fd, dir.c_str(), mask) < 0) {
     close(fd);
     if (err) *err = "inotify_add_watch failed";
     return false;
   }
-  char buf[4096];
+  // inotify is not recursive, so add every subdirectory.
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  fs::recursive_directory_iterator it(
+      dir, fs::directory_options::skip_permission_denied, ec);
+  for (; !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+    std::error_code type_ec;
+    if (!it->is_directory(type_ec) || it->is_symlink(type_ec))
+      continue;
+    if (it->path().filename() == ".git") {
+      it.disable_recursion_pending();
+      continue;
+    }
+    if (inotify_add_watch(fd, it->path().c_str(), mask) < 0 &&
+        errno == ENOSPC) {
+      close(fd);
+      if (err) *err = "too many directories; raise fs.inotify.max_user_watches";
+      return false;
+    }
+  }
+  alignas(struct inotify_event) char buf[4096];
   for (;;) {
     ssize_t n = read(fd, buf, sizeof(buf));
     if (n <= 0) {

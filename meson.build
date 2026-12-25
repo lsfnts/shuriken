@@ -1,43 +1,78 @@
-project('shuriken', 'cpp',
+project('shuriken', 'c', 'cpp',
   version: '1.14.0',
+  meson_version: '>=1.3.0',
   default_options: [
-    'cpp_std=c++23',
-    'warning_level=3',
+    # MSVC only knows C++23 as "c++latest".
+    'cpp_std=c++23,c++latest',
+    'warning_level=2',
     'buildtype=release',
+    'b_ndebug=if-release',
     'b_vscrt=mt',
   ]
 )
 
 cpp = meson.get_compiler('cpp')
 host_sys = host_machine.system()
+msvc_syntax = cpp.get_argument_syntax() == 'msvc'
 
-cpp_args = []
+common_args = []
 link_args = []
+core_deps = [dependency('threads')]
+
+if msvc_syntax
+  common_args += ['/wd4100', '/wd4706', '/wd4702', '/GR-', '/Zc:__cplusplus']
+else
+  common_args += cpp.get_supported_arguments(
+    '-Wno-deprecated',
+    '-Wno-missing-field-initializers',
+    '-Wno-unused-parameter',
+  )
+endif
 
 if host_sys == 'windows'
-  cpp_args += ['-DNOMINMAX', '-D_CRT_SECURE_NO_WARNINGS']
-  if cpp.get_id() == 'msvc'
-    cpp_args += ['/wd4100', '/wd4706', '/wd4702', '/GR-', '/Zc:__cplusplus']
+  common_args += ['-DNOMINMAX', '-D_CRT_SECURE_NO_WARNINGS']
+  if not msvc_syntax
+    common_args += ['-D_WIN32_WINNT=0x0601', '-D__USE_MINGW_ANSI_STDIO=1']
+    # Do not depend on the toolchain's runtime DLLs.
+    link_args += ['-static']
   endif
 else
-  cpp_args += ['-Wno-deprecated']
   if cpp.has_header_symbol('poll.h', 'ppoll', prefix: '#define _GNU_SOURCE')
-    cpp_args += ['-DUSE_PPOLL=1']
+    common_args += ['-DUSE_PPOLL=1']
   endif
   if host_sys == 'linux'
-    link_args += ['-static-libstdc++', '-static-libgcc']
+    link_args += cpp.get_supported_link_arguments('-static-libstdc++', '-static-libgcc')
+  elif host_sys in ['aix', 'os400']
+    common_args += ['-D__STDC_FORMAT_MACROS']
+    if host_sys == 'aix'
+      core_deps += cpp.find_library('perfstat')
+    endif
   endif
 endif
 
-threads_dep = dependency('threads')
+# The lexers are generated using re2c. The generated files are checked in, so
+# re2c is only needed to change them.
+re2c = find_program('re2c', version: '>=2', required: false)
+lexer_sources = []
+foreach name : ['depfile_parser', 'lexer']
+  if re2c.found()
+    lexer_sources += custom_target(name + '.cc',
+      input: 'src' / name + '.in.cc',
+      output: name + '.cc',
+      command: [re2c, '-b', '-i', '--no-generation-date', '--no-version',
+                '-o', '@OUTPUT@', '@INPUT@'],
+    )
+  else
+    lexer_sources += files('src' / name + '.cc')
+  endif
+endforeach
 
 shuriken_core_sources = files(
-  'src/build_log.cc',
   'src/build.cc',
+  'src/build_log.cc',
   'src/clean.cc',
   'src/clparser.cc',
   'src/debug_flags.cc',
-  'src/depfile_parser.cc',
   'src/deps_log.cc',
   'src/disk_interface.cc',
   'src/dyndep.cc',
@@ -51,7 +86,6 @@ shuriken_core_sources = files(
   'src/jobserver.cc',
   'src/jobserver_pool.cc',
   'src/json.cc',
-  'src/lexer.cc',
   'src/line_printer.cc',
   'src/manifest_parser.cc',
   'src/metrics.cc',
@@ -87,41 +121,125 @@ else
     'src/jobserver-posix.cc',
     'src/subprocess-posix.cc',
   )
+  if host_sys in ['aix', 'os400']
+    shuriken_core_sources += files('src/getopt.c')
+  endif
 endif
+
+# Only the generated lexers live outside of src/ and need it as an include
+# directory. Elsewhere, src/getopt.h would hide the system's <getopt.h>.
+liblexers = static_library('shuriken_lexers', lexer_sources,
+  include_directories: include_directories('src'),
+  cpp_args: common_args,
+)
 
 libshuriken = static_library('shuriken_core',
   shuriken_core_sources,
-  include_directories: include_directories('src'),
-  cpp_args: cpp_args,
-  dependencies: [threads_dep],
+  objects: liblexers.extract_all_objects(recursive: false),
+  c_args: common_args,
+  cpp_args: common_args,
+  dependencies: core_deps,
 )
 
-shuriken_exe = executable('shuriken',
-  files('src/ninja.cc'),
-  include_directories: include_directories('src'),
+# Everything an executable needs, including the Windows application manifest.
+exe_sources = []
+if host_sys == 'windows'
+  exe_sources += import('windows').compile_resources('windows/shuriken.rc',
+    depend_files: 'windows/ninja.manifest',
+    include_directories: include_directories('windows'),
+  )
+endif
+shuriken_dep = declare_dependency(
+  sources: exe_sources,
   link_with: libshuriken,
-  cpp_args: cpp_args,
   link_args: link_args,
-  dependencies: [threads_dep],
+  compile_args: common_args,
+  dependencies: core_deps,
+)
+
+# '-t browse' needs fork() and embeds a Python script.
+main_sources = files('src/ninja.cc')
+main_args = []
+if host_sys != 'windows' and cpp.has_function('fork', prefix: '#include <unistd.h>')
+  main_sources += files('src/browse.cc')
+  main_sources += custom_target('browse_py.h',
+    input: ['src/inline.sh', 'src/browse.py'],
+    output: 'browse_py.h',
+    command: ['sh', '-c', 'sh "$0" kBrowsePy < "$1"', '@INPUT0@', '@INPUT1@'],
+    capture: true,
+  )
+  main_args += ['-DNINJA_HAVE_BROWSE', '-DNINJA_PYTHON="python3"']
+endif
+
+shuriken_exe = executable('shuriken', main_sources,
+  cpp_args: main_args,
+  dependencies: shuriken_dep,
   install: true,
 )
 
-shuriken_test_exe = executable('shuriken_test',
-  files('src/shuriken_test.cc'),
-  include_directories: include_directories('src'),
-  link_with: libshuriken,
-  cpp_args: cpp_args,
-  link_args: link_args,
-  dependencies: [threads_dep],
-)
+if get_option('tests')
+  test('shuriken_unit_tests',
+    executable('shuriken_test', 'src/shuriken_test.cc', dependencies: shuriken_dep))
 
-shuriken_bench_exe = executable('shuriken_bench',
-  files('src/shuriken_bench.cc'),
-  include_directories: include_directories('src'),
-  link_with: libshuriken,
-  cpp_args: cpp_args,
-  link_args: link_args,
-  dependencies: [threads_dep],
-)
+  ninja_test_sources = files(
+    'src/build_log_test.cc',
+    'src/build_test.cc',
+    'src/clean_test.cc',
+    'src/clparser_test.cc',
+    'src/depfile_parser_test.cc',
+    'src/deps_log_test.cc',
+    'src/disk_interface_test.cc',
+    'src/dyndep_parser_test.cc',
+    'src/edit_distance_test.cc',
+    'src/elide_middle_test.cc',
+    'src/explanations_test.cc',
+    'src/graph_test.cc',
+    'src/jobserver_pool_test.cc',
+    'src/jobserver_test.cc',
+    'src/json_test.cc',
+    'src/lexer_test.cc',
+    'src/manifest_parser_test.cc',
+    'src/missing_deps_test.cc',
+    'src/ninja_test.cc',
+    'src/state_test.cc',
+    'src/string_piece_test.cc',
+    'src/string_piece_util_test.cc',
+    'src/subprocess_test.cc',
+    'src/test.cc',
+    'src/util_test.cc',
+  )
+  if host_sys == 'windows'
+    ninja_test_sources += files(
+      'src/includes_normalize_test.cc',
+      'src/msvc_helper_test.cc',
+    )
+  endif
+  test('ninja_test',
+    executable('ninja_test', ninja_test_sources,
+      cpp_args: msvc_syntax ? ['-D_CRT_NONSTDC_NO_DEPRECATE'] : [],
+      dependencies: [
+        shuriken_dep,
+        dependency('gtest', main: false, default_options: ['default_library=static']),
+      ]),
+    timeout: 120,
+  )
 
-test('shuriken_unit_tests', shuriken_test_exe)
+  python = import('python').find_installation()
+  test('shuriken_e2e', python,
+    args: [files('misc/shuriken_e2e_test.py'), shuriken_exe],
+    timeout: 180,
+  )
+
+  executable('shuriken_bench', 'src/shuriken_bench.cc', dependencies: shuriken_dep)
+  foreach perftest : [
+    'build_log_perftest',
+    'canon_perftest',
+    'clparser_perftest',
+    'depfile_parser_perftest',
+    'elide_middle_perftest',
+    'hash_collision_bench',
+    'manifest_parser_perftest',
+  ]
+    executable(perftest, 'src' / perftest + '.cc', dependencies: shuriken_dep)
+  endforeach
+endif
