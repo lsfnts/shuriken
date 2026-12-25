@@ -207,6 +207,22 @@ TEST_F(EnvDepBuildTest, WithFiles) {
   EXPECT_EQ(0, Build(depfile));
 }
 
+// As rustc writes them.
+TEST_F(EnvDepBuildTest, Comments) {
+  for (const char* value : { "", "=a b" }) {
+    const string depfile = string("out.d: in.rs\n\nout: in.rs\n\nin.rs:\n\n"
+                                  "# env-dep:OTHER\n# env-dep:") +
+                           kVar + value + "\n";
+    fs_.Create("in.rs", "");
+    UnsetVar();
+    EXPECT_EQ(1, Build(depfile));
+    EXPECT_EQ(0, Build(depfile));
+    SetVar("one");
+    EXPECT_EQ(1, Build(depfile));
+    EXPECT_EQ(0, Build(depfile));
+  }
+}
+
 TEST_F(EnvDepBuildTest, ZeroSeparated) {
   const string depfile = string("env:") + kVar + '\0';
   EXPECT_EQ(1, Build(depfile, "deps = zero"));

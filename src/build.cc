@@ -1282,6 +1282,16 @@ bool Builder::ExtractDeps(BuildResult::CommandCompleted& result,
     };
 
     if (deps_type == "gcc") {
+      // rustc names the variables that a crate reads while it's compiled in
+      // comments: `# env-dep:NAME=value`, or without a value if it isn't set.
+      const StringPiece kEnvDep("\n# env-dep:");
+      for (size_t at = content.find(kEnvDep.str_, 0, kEnvDep.len_);
+           at != string::npos;
+           at = content.find(kEnvDep.str_, at + 1, kEnvDep.len_)) {
+        const size_t start = at + kEnvDep.len_;
+        const size_t end = content.find_first_of("=\r\n", start);
+        add_dep("env:" + content.substr(start, end - start));
+      }
       DepfileParser deps(config_.depfile_parser_options);
       if (!deps.Parse(&content, err))
         return false;

@@ -884,6 +884,9 @@ This needs `deps = gcc` or `deps = zero`, as the value is stored in
 `.shuriken_deps`; without it, the command runs on every build.  It also does
 with Ninja, which takes `env:API_URL` for a file that doesn't exist.
 That is slower, but never misses a change.
++
+The comments that `rustc` puts in its `depfile` for `env!()` and
+`option_env!()`, `# env-dep:NAME=value`, work too.  Ninja ignores these.
 
 2. In `env_deps` on a build statement, separated by spaces:
 +
