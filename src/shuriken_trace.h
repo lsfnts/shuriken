@@ -69,6 +69,11 @@ struct BuildAnalysisReport {
   std::vector<SlowTarget> slowest_targets;
   std::vector<SlowTarget> critical_path;
   int64_t critical_path_ms = 0;
+
+  // Exact Forward/Backward CPM (Critical Path Method) slack analytics.
+  size_t zero_slack_edges = 0;
+  int64_t max_slack_ms = 0;
+  double amdahls_max_parallelism = 0.0;
 };
 
 /// Compute build analytics (wall time, CPU time, parallelism efficiency,

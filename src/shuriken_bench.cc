@@ -255,9 +255,18 @@ int main() {
     }
     auto t1 = Clock::now();
 
-    // Measure pure ManifestParser parse vs pure Binary Graph Snapshot load
-    auto t2 = Clock::now();
+    // Warmup both files so Windows Defender / OS page cache don't skew one side
     {
+      State s1, s2;
+      ManifestParser p(&s1, &disk);
+      p.Load(mf.string(), &err);
+      shuriken::TryLoadGraphSnapshot(snap.string(), &s2, &disk, nullptr, &err);
+    }
+
+    // Measure steady-state ManifestParser parse vs Binary Graph Snapshot load (5x)
+    constexpr int kGraphIters = 5;
+    auto t2 = Clock::now();
+    for (int i = 0; i < kGraphIters; ++i) {
       State s;
       ManifestParser p(&s, &disk);
       p.Load(mf.string(), &err);
@@ -265,20 +274,69 @@ int main() {
     auto t3 = Clock::now();
 
     auto t4 = Clock::now();
-    {
+    for (int i = 0; i < kGraphIters; ++i) {
       State s;
       shuriken::TryLoadGraphSnapshot(snap.string(), &s, &disk, nullptr, &err);
     }
     auto t5 = Clock::now();
 
-    double parse_ms = ElapsedMs(t2, t3);
-    double snap_ms = ElapsedMs(t4, t5);
-    printf("6. Load 5,001-edge build.ninja graph:\n");
+    double parse_ms = ElapsedMs(t2, t3) / kGraphIters;
+    double snap_ms = ElapsedMs(t4, t5) / kGraphIters;
+    printf("6. Load 5,001-edge build.ninja graph (steady-state avg):\n");
     printf("   ManifestParser (text):       %7.2f ms\n", parse_ms);
-    printf("   .shuriken_graph (binary):    %7.2f ms  [%.2fx speedup]\n",
+    printf("   .shuriken_graph (binary):    %7.2f ms  [%.2fx speedup]\n\n",
            snap_ms, parse_ms / snap_ms);
     (void)t0; (void)t1;
     fs::remove_all(root, ec);
+  }
+
+  // 7. Cascading SIMD MatchLen (200 MiB) + Parallel Multi-Block LZR2 (4 MiB x 8 = 32 MiB)
+  {
+    constexpr size_t kSize = 4 * 1024 * 1024;
+    std::vector<uint8_t> a(kSize, 0x5A), b(kSize, 0x5A);
+    b[kSize - 1] = 0x5B;
+    volatile size_t sink = 0;
+    auto t0 = Clock::now();
+    for (int i = 0; i < 50; ++i)
+      sink += shuriken::simd::MatchLenScalar(a.data(), b.data(), kSize);
+    auto t1 = Clock::now();
+    auto t2 = Clock::now();
+    for (int i = 0; i < 50; ++i)
+      sink += shuriken::simd::MatchLen(a.data(), b.data(), kSize);
+    auto t3 = Clock::now();
+    double s_ms = ElapsedMs(t0, t1), v_ms = ElapsedMs(t2, t3);
+    double gb = (static_cast<double>(kSize) * 50) / (1024.0 * 1024.0 * 1024.0);
+    printf("7. MatchLen (200 MiB):\n");
+    printf("   Scalar: %7.2f ms (%.2f GiB/s)\n", s_ms, gb / (s_ms / 1000.0));
+    printf("   SIMD:   %7.2f ms (%.2f GiB/s)  [%.2fx speedup]\n\n",
+           v_ms, gb / (v_ms / 1000.0), s_ms / v_ms);
+    (void)sink;
+
+    std::string raw;
+    raw.reserve(kSize);
+    for (int i = 0; raw.size() < kSize; ++i) {
+      raw += "build obj/sub_" + std::to_string(i % 64) + "/unit_" +
+             std::to_string(i % 256) + ".o: cxx src/sub_" +
+             std::to_string(i % 64) + "/unit_" + std::to_string(i % 256) + ".cc\n";
+    }
+    std::string comp, decomp;
+    shuriken::lz::Compress(raw.data(), raw.size(), &comp);  // warmup persistent pool
+    shuriken::lz::Decompress(comp.data(), comp.size(), &decomp);
+    constexpr int kPasses = 8;
+    auto c0 = Clock::now();
+    for (int i = 0; i < kPasses; ++i)
+      shuriken::lz::Compress(raw.data(), raw.size(), &comp);
+    auto c1 = Clock::now();
+    auto d0 = Clock::now();
+    for (int i = 0; i < kPasses; ++i)
+      shuriken::lz::Decompress(comp.data(), comp.size(), &decomp);
+    auto d1 = Clock::now();
+    double c_ms = ElapsedMs(c0, c1), d_ms = ElapsedMs(d0, d1);
+    double mib = (static_cast<double>(raw.size()) * kPasses) / (1024.0 * 1024.0);
+    printf("8. LZ77+rANS LZR2 Parallel Codec (%.0f MiB, ratio %.1f%%):\n",
+           mib, 100.0 * static_cast<double>(comp.size()) / static_cast<double>(raw.size()));
+    printf("   Compress:   %7.2f ms (%7.1f MiB/s)\n", c_ms, mib / (c_ms / 1000.0));
+    printf("   Decompress: %7.2f ms (%7.1f MiB/s)\n", d_ms, mib / (d_ms / 1000.0));
   }
 
   return 0;

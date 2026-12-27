@@ -85,6 +85,10 @@ const char* ParseUint64Fast(const char* p, const char* end, uint64_t* out) noexc
 /// Fast zero-locale ASCII hex uint64 parser (replaces strtoull(..., 16) in BuildLog::Load).
 const char* ParseHex64Fast(const char* p, const char* end, uint64_t* out) noexcept;
 
+/// Cascading hardware SIMD common-prefix length (AVX-512BW 64B -> AVX2 32B -> SSE4.2 16B -> SWAR 8B).
+size_t MatchLen(const uint8_t* a, const uint8_t* b, size_t max_len) noexcept;
+size_t MatchLenScalar(const uint8_t* a, const uint8_t* b, size_t max_len) noexcept;
+
 }  // namespace shuriken::simd
 
 #endif  // SHURIKEN_SIMD_H_

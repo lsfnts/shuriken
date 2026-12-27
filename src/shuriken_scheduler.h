@@ -37,6 +37,27 @@ size_t AdaptiveThreadCount(size_t item_count,
                            size_t min_items_for_threads = 64,
                            size_t items_per_thread = 64) noexcept;
 
+/// Zero-spawn-overhead persistent work-stealing parallel-for.
+/// Safe to call reentrantly (nested calls execute inline on the worker thread).
+void ParallelForRaw(size_t count,
+                    void (*fn)(void* ctx, size_t idx),
+                    void* ctx);
+
+template <typename Fn>
+inline void ParallelFor(size_t count, Fn&& fn) {
+  if (count <= 1) {
+    if (count == 1)
+      fn(0);
+    return;
+  }
+  struct Wrapper {
+    Fn* f;
+    static void Run(void* p, size_t idx) { (*static_cast<Wrapper*>(p)->f)(idx); }
+  };
+  Wrapper w{&fn};
+  ParallelForRaw(count, &Wrapper::Run, &w);
+}
+
 }  // namespace shuriken
 
 #endif  // SHURIKEN_SCHEDULER_H_

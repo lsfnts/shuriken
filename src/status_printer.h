@@ -141,4 +141,10 @@ struct StatusPrinter : Status {
   };
 
   mutable SlidingRateInfo current_rate_;
+
+  /// Strict 4 Hz (250 ms) smart-terminal repaint throttle + OSC 9;4 native progress.
+  static constexpr int64_t kMinStatusPaintIntervalMs = 250;
+  int64_t last_status_paint_ms_ = -kMinStatusPaintIntervalMs;
+  bool has_failure_ = false;
+  bool osc_progress_enabled_ = false;
 };

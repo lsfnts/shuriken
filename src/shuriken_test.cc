@@ -574,6 +574,60 @@ void TestAnalyticsAuditAndTracer() {
   ++g_passed;
 }
 
+void TestMatchLenParallelPoolAndLzr2() {
+  // 1. Cross-ISA MatchLen parity across all offsets and tail lengths
+  std::vector<uint8_t> a(512), b(512);
+  for (size_t i = 0; i < a.size(); ++i) {
+    a[i] = static_cast<uint8_t>((i * 73 + 19) & 0xFF);
+    b[i] = a[i];
+  }
+  CHECK(shuriken::simd::MatchLen(a.data(), b.data(), a.size()) == a.size());
+  for (size_t pos : {size_t{0}, size_t{1}, size_t{7}, size_t{15}, size_t{16},
+                     size_t{31}, size_t{32}, size_t{63}, size_t{64}, size_t{199}, size_t{511}}) {
+    b[pos] ^= 0x55;
+    size_t got = shuriken::simd::MatchLen(a.data(), b.data(), a.size());
+    size_t ref = shuriken::simd::MatchLenScalar(a.data(), b.data(), a.size());
+    CHECK(got == pos);
+    CHECK(got == ref);
+    b[pos] ^= 0x55;
+  }
+
+  // 2. Zero-spawn persistent ParallelFor + reentrancy safety
+  constexpr size_t kN = 128;
+  std::vector<size_t> out(kN, 0);
+  shuriken::ParallelFor(kN, [&](size_t i) {
+    size_t acc = 0;
+    shuriken::ParallelFor(4, [&](size_t j) { acc += i * 4 + j; });
+    out[i] = acc;
+  });
+  for (size_t i = 0; i < kN; ++i) {
+    CHECK(out[i] == i * 16 + 6);
+  }
+
+  // 3. Parallel multi-block LZR2 roundtrip + truncation/corruption safety (1.5 MiB)
+  std::string big;
+  big.reserve(1536 * 1024);
+  for (int i = 0; big.size() < 1536 * 1024; ++i) {
+    big += "build obj/mod_" + std::to_string(i % 48) + "/file_" +
+           std::to_string(i % 512) + ".o: cxx src/mod_" +
+           std::to_string(i % 48) + "/file_" + std::to_string(i % 512) + ".cc\n";
+  }
+  std::string comp, decomp;
+  CHECK(shuriken::lz::Compress(big.data(), big.size(), &comp));
+  CHECK(shuriken::lz::IsCompressed(comp.data(), comp.size()));
+  CHECK(comp.size() >= 4 && std::memcmp(comp.data(), "LZR2", 4) == 0);
+  CHECK(shuriken::lz::Decompress(comp.data(), comp.size(), &decomp));
+  CHECK(decomp == big);
+
+  // Truncated / mutated LZR2 must fail cleanly without crashing
+  std::string bad;
+  CHECK(!shuriken::lz::Decompress(comp.data(), comp.size() / 2, &bad));
+  std::string flipped = comp;
+  flipped[flipped.size() - 1] ^= 0xFF;
+  (void)shuriken::lz::Decompress(flipped.data(), flipped.size(), &bad);
+  ++g_passed;
+}
+
 }  // namespace
 
 int main() {
@@ -590,6 +644,7 @@ int main() {
   TestBinaryGraphSnapshotRoundtrip();
   TestSchedulerAndFanOut();
   TestAnalyticsAuditAndTracer();
+  TestMatchLenParallelPoolAndLzr2();
 
   printf("Results: %d passed, %d failed\n", g_passed, g_failed);
   return g_failed == 0 ? 0 : 1;

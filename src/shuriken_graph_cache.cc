@@ -24,7 +24,8 @@ namespace shuriken {
 namespace {
 
 constexpr char kGraphMagic[8] = {'S', 'H', 'K', 'G', 'R', 'A', 'P', 'H'};
-constexpr uint32_t kGraphVersion = 2;
+// v3: dense pool_id + rule_id tables, zero-copy StringPiece node paths, resize_and_overwrite load.
+constexpr uint32_t kGraphVersion = 3;
 
 template <typename T>
 inline void AppendPod(std::string& buf, const T& val) {
@@ -54,6 +55,17 @@ inline bool ReadString(const char*& p, const char* end, std::string* out) {
   if (static_cast<size_t>(end - p) < len)
     return false;
   out->assign(p, len);
+  p += len;
+  return true;
+}
+
+inline bool ReadStringPiece(const char*& p, const char* end, StringPiece* out) {
+  uint32_t len = 0;
+  if (!ReadPod(p, end, &len))
+    return false;
+  if (static_cast<size_t>(end - p) < len)
+    return false;
+  *out = StringPiece(p, len);
   p += len;
   return true;
 }
@@ -142,17 +154,13 @@ struct GraphCacheSerializer {
         register_env(e->env_, register_env);
     }
 
-    // Build rule pointer -> (env_id, rule_name) lookup.
-    struct RuleRef {
-      uint32_t env_id;
-      std::string name;
-    };
-    emhash8::HashMap<const Rule*, RuleRef> rule_to_ref;
-    for (uint32_t eid = 0; eid < envs.size(); ++eid) {
-      for (const auto& kv : envs[eid]->rules_) {
-        rule_to_ref[kv.second.get()] = RuleRef{eid, kv.first};
-      }
+    // Dense rule_id table: 0 is always root "phony", 1.. are all other rules in serialization order.
+    emhash8::HashMap<const Rule*, uint32_t> rule_to_id;
+    if (auto pit = state.bindings_.rules_.find("phony");
+        pit != state.bindings_.rules_.end()) {
+      rule_to_id[pit->second.get()] = 0;
     }
+    uint32_t next_rule_id = 1;
 
     // 2. Collect all Nodes and assign dense uint32_t IDs.
     std::vector<const Node*> nodes;
@@ -184,11 +192,16 @@ struct GraphCacheSerializer {
       AppendPod(buf, fsz);
     }
 
-    // 3b. Custom pools (skip built-in "" and "console").
+    // 3b. Custom pools (0 = default "", 1 = "console", 2.. = custom pools).
+    emhash8::HashMap<const Pool*, uint32_t> pool_to_id;
+    pool_to_id[&State::kDefaultPool] = 0;
+    pool_to_id[&State::kConsolePool] = 1;
     std::vector<const Pool*> custom_pools;
     for (const auto& kv : state.pools_) {
-      if (kv.first != "" && kv.first != "console")
+      if (kv.first != "" && kv.first != "console") {
+        pool_to_id[kv.second] = static_cast<uint32_t>(2 + custom_pools.size());
         custom_pools.push_back(kv.second);
+      }
     }
     uint32_t pool_count = static_cast<uint32_t>(custom_pools.size());
     AppendPod(buf, pool_count);
@@ -212,7 +225,7 @@ struct GraphCacheSerializer {
         AppendString(buf, bkv.second);
       }
 
-      // Skip "phony" in root env (State ctor already inserts it).
+      // Skip "phony" in root env (State ctor already inserts it as rule_id 0).
       std::vector<const Rule*> rules_to_write;
       for (const auto& rkv : env->rules_) {
         if (env == &state.bindings_ && rkv.first == "phony")
@@ -222,6 +235,7 @@ struct GraphCacheSerializer {
       uint32_t r_count = static_cast<uint32_t>(rules_to_write.size());
       AppendPod(buf, r_count);
       for (const Rule* r : rules_to_write) {
+        rule_to_id[r] = next_rule_id++;
         AppendString(buf, r->name_);
         uint8_t is_phony = r->phony_ ? 1 : 0;
         AppendPod(buf, is_phony);
@@ -243,21 +257,27 @@ struct GraphCacheSerializer {
       AppendPod(buf, sb);
     }
 
-    // 3e. Edges.
+    // 3e. Edges (dense rule_id + pool_id -> zero string allocs / zero hash lookups on load).
     uint32_t edge_count = static_cast<uint32_t>(state.edges_.size());
     AppendPod(buf, edge_count);
     for (const Edge* e : state.edges_) {
-      auto rit = rule_to_ref.find(e->rule_);
-      if (rit == rule_to_ref.end()) {
+      auto rit = rule_to_id.find(e->rule_);
+      if (rit == rule_to_id.end()) {
         if (err) *err = "graph cache: edge references unknown rule";
         return false;
       }
-      AppendPod(buf, rit->second.env_id);
-      AppendString(buf, rit->second.name);
-      AppendString(buf, e->pool_ ? e->pool_->name() : std::string());
+      uint32_t rule_id = rit->second;
+      uint32_t pool_id = 0;
+      if (e->pool_) {
+        auto pit = pool_to_id.find(e->pool_);
+        if (pit != pool_to_id.end())
+          pool_id = pit->second;
+      }
       uint32_t eid = e->env_ ? env_to_id[e->env_] : 0;
-      AppendPod(buf, eid);
       uint8_t has_local_bindings = e->has_local_bindings_ ? 1 : 0;
+      AppendPod(buf, rule_id);
+      AppendPod(buf, pool_id);
+      AppendPod(buf, eid);
       AppendPod(buf, has_local_bindings);
 
       int32_t imp_deps = e->implicit_deps_;
@@ -349,8 +369,13 @@ struct GraphCacheSerializer {
       return false;
     }
 
-    std::string buf(static_cast<size_t>(sz), '\0');
-    bool ok = std::fread(buf.data(), 1, buf.size(), f) == buf.size();
+    std::string buf;
+    bool ok = false;
+    buf.resize_and_overwrite(static_cast<size_t>(sz), [&](char* dst, size_t n) {
+      size_t got = std::fread(dst, 1, n, f);
+      ok = (got == n);
+      return got;
+    });
     std::fclose(f);
     if (!ok)
       return false;
@@ -417,24 +442,33 @@ struct GraphCacheSerializer {
       }
     }
 
-    // Reconstruct pools.
+    // Reconstruct pools with dense pool_id table (0=default, 1=console, 2..=custom).
     uint32_t pool_count = 0;
     if (!ReadPod(p, end, &pool_count))
       return false;
+    std::vector<Pool*> pools;
+    pools.reserve(2 + pool_count);
+    pools.push_back(&State::kDefaultPool);
+    pools.push_back(&State::kConsolePool);
+    std::string tmp_a, tmp_b;
     for (uint32_t i = 0; i < pool_count; ++i) {
-      std::string name;
       int32_t depth = 0;
-      if (!ReadString(p, end, &name) || !ReadPod(p, end, &depth))
+      if (!ReadString(p, end, &tmp_a) || !ReadPod(p, end, &depth))
         return false;
-      state->AddPool(new Pool(name, depth));
+      Pool* pool = new Pool(tmp_a, depth);
+      state->AddPool(pool);
+      pools.push_back(pool);
     }
 
-    // Reconstruct BindingEnv hierarchy.
+    // Reconstruct BindingEnv hierarchy & dense rule_id table (0=root phony).
     uint32_t env_count = 0;
     if (!ReadPod(p, end, &env_count) || env_count == 0)
       return false;
     std::vector<BindingEnv*> envs(env_count, nullptr);
     envs[0] = &state->bindings_;
+    std::vector<const Rule*> rules;
+    rules.reserve(32);
+    rules.push_back(state->bindings_.LookupRuleCurrentScope("phony"));
     for (uint32_t eid = 0; eid < env_count; ++eid) {
       uint32_t parent_id = UINT32_MAX;
       if (!ReadPod(p, end, &parent_id))
@@ -449,82 +483,74 @@ struct GraphCacheSerializer {
       if (!ReadPod(p, end, &b_count))
         return false;
       for (uint32_t bi = 0; bi < b_count; ++bi) {
-        std::string k, v;
-        if (!ReadString(p, end, &k) || !ReadString(p, end, &v))
+        if (!ReadString(p, end, &tmp_a) || !ReadString(p, end, &tmp_b))
           return false;
-        envs[eid]->AddBinding(k, v);
+        envs[eid]->AddBinding(tmp_a, tmp_b);
       }
 
       uint32_t r_count = 0;
       if (!ReadPod(p, end, &r_count))
         return false;
       for (uint32_t ri = 0; ri < r_count; ++ri) {
-        std::string rname;
         uint8_t is_phony = 0;
         uint32_t rb_count = 0;
-        if (!ReadString(p, end, &rname) || !ReadPod(p, end, &is_phony) ||
+        if (!ReadString(p, end, &tmp_a) || !ReadPod(p, end, &is_phony) ||
             !ReadPod(p, end, &rb_count)) {
           return false;
         }
-        auto rule = std::make_unique<Rule>(rname);
+        auto rule = std::make_unique<Rule>(tmp_a);
         rule->phony_ = (is_phony != 0);
         for (uint32_t rbi = 0; rbi < rb_count; ++rbi) {
-          std::string bk;
           EvalString bv;
-          if (!ReadString(p, end, &bk) || !ReadEvalString(p, end, &bv))
+          if (!ReadString(p, end, &tmp_b) || !ReadEvalString(p, end, &bv))
             return false;
-          rule->AddBinding(bk, bv);
+          rule->AddBinding(tmp_b, bv);
         }
+        const Rule* raw_rule = rule.get();
         envs[eid]->AddRule(std::move(rule));
+        rules.push_back(raw_rule);
       }
     }
 
-    // Reconstruct Nodes.
+    // Reconstruct Nodes using zero-copy StringPiece (zero temporary std::string allocs).
     uint32_t node_count = 0;
     if (!ReadPod(p, end, &node_count))
       return false;
     state->paths_.reserve(node_count);
     std::vector<Node*> nodes(node_count, nullptr);
     for (uint32_t nid = 0; nid < node_count; ++nid) {
-      std::string npath;
+      StringPiece npath;
       uint64_t sb = 0;
-      if (!ReadString(p, end, &npath) || !ReadPod(p, end, &sb))
+      if (!ReadStringPiece(p, end, &npath) || !ReadPod(p, end, &sb))
         return false;
       nodes[nid] = state->GetNode(npath, sb);
     }
 
-    // Reconstruct Edges.
+    // Reconstruct Edges via O(1) dense array lookups (zero string allocs / zero hash lookups).
     uint32_t edge_count = 0;
     if (!ReadPod(p, end, &edge_count))
       return false;
     state->edges_.reserve(edge_count);
     for (uint32_t ei = 0; ei < edge_count; ++ei) {
-      uint32_t rule_env_id = 0;
-      std::string rule_name;
-      std::string pool_name;
+      uint32_t rule_id = 0;
+      uint32_t pool_id = 0;
       uint32_t env_id = 0;
       uint8_t has_local_bindings = 0;
       int32_t imp_deps = 0, oo_deps = 0, imp_outs = 0;
-      if (!ReadPod(p, end, &rule_env_id) || !ReadString(p, end, &rule_name) ||
-          !ReadString(p, end, &pool_name) || !ReadPod(p, end, &env_id) ||
-          !ReadPod(p, end, &has_local_bindings) ||
+      if (!ReadPod(p, end, &rule_id) || !ReadPod(p, end, &pool_id) ||
+          !ReadPod(p, end, &env_id) || !ReadPod(p, end, &has_local_bindings) ||
           !ReadPod(p, end, &imp_deps) || !ReadPod(p, end, &oo_deps) ||
           !ReadPod(p, end, &imp_outs)) {
         return false;
       }
-      if (rule_env_id >= env_count || env_id >= env_count)
-        return false;
-      const Rule* rule = envs[rule_env_id]->LookupRuleCurrentScope(rule_name);
-      if (!rule)
+      if (rule_id >= rules.size() || !rules[rule_id] ||
+          pool_id >= pools.size() || env_id >= env_count)
         return false;
 
-      Edge* edge = state->AddEdge(rule);
+      Edge* edge = state->AddEdge(rules[rule_id]);
       edge->env_ = envs[env_id];
       edge->has_local_bindings_ = has_local_bindings != 0;
-      edge->pool_ = pool_name.empty() ? &State::kDefaultPool
-                                      : state->LookupPool(pool_name);
-      if (!edge->pool_)
-        edge->pool_ = &State::kDefaultPool;
+      edge->pool_ = pools[pool_id];
       edge->implicit_deps_ = imp_deps;
       edge->order_only_deps_ = oo_deps;
       edge->implicit_outs_ = imp_outs;

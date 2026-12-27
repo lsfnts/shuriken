@@ -3,9 +3,13 @@
 #include "shuriken_scheduler.h"
 
 #include <algorithm>
+#include <atomic>
+#include <condition_variable>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 #include <thread>
+#include <vector>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -116,6 +120,134 @@ size_t AdaptiveThreadCount(size_t item_count,
     return 1;
   size_t desired = (item_count + items_per_thread - 1) / items_per_thread;
   return std::min<size_t>(static_cast<size_t>(hw), std::max<size_t>(1, desired));
+}
+
+namespace {
+
+thread_local bool g_in_pool_worker = false;
+
+class PersistentWorkPool {
+ public:
+  static PersistentWorkPool& Global() {
+    // Intentionally leaked on process exit to avoid static destruction races.
+    static PersistentWorkPool* pool = new PersistentWorkPool();
+    return *pool;
+  }
+
+  void Run(size_t count, void (*fn)(void*, size_t), void* ctx) {
+    if (count <= 1 || g_in_pool_worker || worker_count_ == 0) {
+      for (size_t i = 0; i < count; ++i)
+        fn(ctx, i);
+      return;
+    }
+    std::lock_guard<std::mutex> serial(dispatch_mu_);
+
+    std::atomic<size_t> next{0};
+    std::atomic<size_t> done{0};
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      job_fn_ = fn;
+      job_ctx_ = ctx;
+      job_count_ = count;
+      job_next_ = &next;
+      job_done_ = &done;
+      ++epoch_;
+      active_job_ = true;
+    }
+    cv_.notify_all();
+
+    // Calling thread participates as worker #0.
+    while (true) {
+      size_t idx = next.fetch_add(1, std::memory_order_relaxed);
+      if (idx >= count)
+        break;
+      fn(ctx, idx);
+      done.fetch_add(1, std::memory_order_release);
+    }
+
+    // Wait for all items to complete.
+    unsigned spins = 0;
+    while (done.load(std::memory_order_acquire) < count) {
+      if (spins < 256) {
+        ++spins;
+      } else {
+        std::this_thread::yield();
+      }
+    }
+
+    // Clear active job and drain all workers before stack-allocated next/done unwind.
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      active_job_ = false;
+      job_fn_ = nullptr;
+    }
+    while (active_workers_.load(std::memory_order_acquire) > 0) {
+      std::this_thread::yield();
+    }
+  }
+
+ private:
+  PersistentWorkPool() {
+    unsigned hw = std::thread::hardware_concurrency();
+    size_t total = std::clamp<size_t>(hw ? hw : 4, 2, 16);
+    worker_count_ = total - 1;
+    workers_.reserve(worker_count_);
+    for (size_t i = 0; i < worker_count_; ++i) {
+      workers_.emplace_back([this] { WorkerLoop(); });
+      workers_.back().detach();
+    }
+  }
+
+  void WorkerLoop() {
+    g_in_pool_worker = true;
+    uint64_t seen_epoch = 0;
+    for (;;) {
+      void (*fn)(void*, size_t) = nullptr;
+      void* ctx = nullptr;
+      size_t count = 0;
+      std::atomic<size_t>* next = nullptr;
+      std::atomic<size_t>* done = nullptr;
+      {
+        std::unique_lock<std::mutex> lk(mu_);
+        cv_.wait(lk, [&] { return active_job_ && epoch_ != seen_epoch; });
+        seen_epoch = epoch_;
+        active_workers_.fetch_add(1, std::memory_order_acq_rel);
+        fn = job_fn_;
+        ctx = job_ctx_;
+        count = job_count_;
+        next = job_next_;
+        done = job_done_;
+      }
+      while (true) {
+        size_t idx = next->fetch_add(1, std::memory_order_relaxed);
+        if (idx >= count)
+          break;
+        fn(ctx, idx);
+        done->fetch_add(1, std::memory_order_release);
+      }
+      active_workers_.fetch_sub(1, std::memory_order_release);
+    }
+  }
+
+  std::mutex dispatch_mu_;
+  std::mutex mu_;
+  std::condition_variable cv_;
+  std::atomic<size_t> active_workers_{0};
+  uint64_t epoch_ = 0;
+  bool active_job_ = false;
+  void (*job_fn_)(void*, size_t) = nullptr;
+  void* job_ctx_ = nullptr;
+  size_t job_count_ = 0;
+  std::atomic<size_t>* job_next_ = nullptr;
+  std::atomic<size_t>* job_done_ = nullptr;
+  size_t worker_count_ = 0;
+  std::vector<std::thread> workers_;
+};
+
+}  // namespace
+
+void ParallelForRaw(size_t count, void (*fn)(void* ctx, size_t idx), void* ctx) {
+  PersistentWorkPool::Global().Run(count, fn, ctx);
 }
 
 }  // namespace shuriken

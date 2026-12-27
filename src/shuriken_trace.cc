@@ -202,6 +202,10 @@ BuildAnalysisReport AnalyzeBuild(const BuildLog& build_log, const State& state,
   }
 
   report.critical_path_ms = best_total;
+  if (best_total > 0) {
+    report.amdahls_max_parallelism =
+        static_cast<double>(report.total_cpu_ms) / static_cast<double>(best_total);
+  }
   for (const Edge* cur = best_end; cur != nullptr; cur = dp_prev[cur]) {
     int64_t dur = edge_dur(cur);
     if (dur > 0 && !cur->outputs_.empty()) {
@@ -215,6 +219,37 @@ BuildAnalysisReport AnalyzeBuild(const BuildLog& build_log, const State& state,
     }
   }
   std::reverse(report.critical_path.begin(), report.critical_path.end());
+
+  // Backward CPM pass: compute exact Latest Finish (LF) and Slack = LF - EF per edge.
+  std::unordered_map<const Edge*, int64_t> lf_map;
+  lf_map.reserve(state.edges_.size());
+  auto compute_lf = [&](auto& self, const Edge* edge) -> int64_t {
+    auto it = lf_map.find(edge);
+    if (it != lf_map.end())
+      return it->second;
+    int64_t lf = best_total;
+    for (const Node* out : edge->outputs_) {
+      for (const Edge* succ : out->out_edges()) {
+        int64_t succ_ls = self(self, succ) - edge_dur(succ);
+        if (succ_ls < lf)
+          lf = succ_ls;
+      }
+    }
+    lf_map[edge] = lf;
+    return lf;
+  };
+  for (const Edge* e : state.edges_) {
+    if (edge_dur(e) <= 0)
+      continue;
+    int64_t ef = dp_weight[e];
+    int64_t lf = compute_lf(compute_lf, e);
+    int64_t slack = std::max<int64_t>(0, lf - ef);
+    if (slack == 0) {
+      ++report.zero_slack_edges;
+    } else if (slack > report.max_slack_ms) {
+      report.max_slack_ms = slack;
+    }
+  }
 
   // Per-rule latency breakdown (p50, p95, max, total CPU).
   std::unordered_map<std::string, std::vector<int64_t>> rule_durs;
@@ -253,9 +288,11 @@ void PrintBuildAnalysis(const BuildAnalysisReport& r) {
   std::printf("  Recorded outputs:      %zu\n", r.total_entries);
   std::printf("  Wall time:             %.3fs\n", r.wall_time_ms / 1000.0);
   std::printf("  Total CPU time:        %.3fs\n", r.total_cpu_ms / 1000.0);
-  std::printf("  Effective parallelism: %.2fx\n", r.effective_parallelism);
-  std::printf("  Critical path:         %.3fs (%zu edges)\n",
-              r.critical_path_ms / 1000.0, r.critical_path.size());
+  std::printf("  Effective parallelism: %.2fx (Amdahl ceiling: %.2fx)\n",
+              r.effective_parallelism, r.amdahls_max_parallelism);
+  std::printf("  Critical path (CPM):   %.3fs (%zu chain / %zu zero-slack edges, max slack %.3fs)\n",
+              r.critical_path_ms / 1000.0, r.critical_path.size(),
+              r.zero_slack_edges, r.max_slack_ms / 1000.0);
 
   if (!r.rule_stats.empty()) {
     std::printf("\nPer-rule latency breakdown:\n");

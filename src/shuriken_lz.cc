@@ -19,23 +19,19 @@
 #include <cstdint>
 #include <cstring>
 #include <utility>
+#include <atomic>
 #include <vector>
 
 #include "shuriken_rans.h"
-
-// All x86-64 processors have it.
-#if defined(__x86_64__) || defined(_M_X64)
-#define SHURIKEN_LZ_SSE2 1
-#include <emmintrin.h>
-#else
-#define SHURIKEN_LZ_SSE2 0
-#endif
+#include "shuriken_scheduler.h"
+#include "shuriken_simd.h"
 
 namespace shuriken::lz {
 
 namespace {
 
 constexpr char kMagic[4] = {'L', 'Z', 'R', '1'};
+constexpr char kMagicParallel[4] = {'L', 'Z', 'R', '2'};
 constexpr uint64_t kMaxRawSize = 512ULL << 20;
 constexpr size_t kBlock = 256 * 1024;
 constexpr size_t kMinMatch = 3;
@@ -133,32 +129,10 @@ inline uint32_t LowBits(uint64_t word, uint32_t count) {
 // Compression
 // ---------------------------------------------------------------------------
 
-/// How many bytes are the same at both places, before `end`.
+/// How many bytes are the same at both places, before `end` (cascading AVX-512/AVX2/SSE4.2/SWAR).
 inline size_t Common(const uint8_t* earlier, const uint8_t* at,
                      const uint8_t* end) {
-  const uint8_t* const start = at;
-#if SHURIKEN_LZ_SSE2
-  // How long a match is can not be predicted, so the fewer steps the better.
-  for (; end - at >= 16; at += 16, earlier += 16) {
-    const __m128i same = _mm_cmpeq_epi8(
-        _mm_loadu_si128(reinterpret_cast<const __m128i*>(earlier)),
-        _mm_loadu_si128(reinterpret_cast<const __m128i*>(at)));
-    const uint32_t differ =
-        static_cast<uint32_t>(_mm_movemask_epi8(same)) ^ 0xFFFF;
-    if (differ != 0)
-      return static_cast<size_t>(at - start) + std::countr_zero(differ);
-  }
-#endif
-  for (; end - at >= 8; at += 8, earlier += 8) {
-    const uint64_t differ = Load64(earlier) ^ Load64(at);
-    if (differ != 0)
-      return static_cast<size_t>(at - start) + std::countr_zero(differ) / 8;
-  }
-  while (at < end && *earlier == *at) {
-    ++at;
-    ++earlier;
-  }
-  return static_cast<size_t>(at - start);
+  return simd::MatchLen(earlier, at, static_cast<size_t>(end - at));
 }
 
 /// The streams of one block.
@@ -558,32 +532,72 @@ bool Compress(const void* src, size_t src_len, std::string* out) {
   out->clear();
   if (src_len == 0 || src_len > kMaxRawSize)
     return false;
-  // New memory for each file would take a good part of the time.
-  thread_local Search search;
-  thread_local Sequences found;
   const auto* const data = static_cast<const uint8_t*>(src);
   const simd::IsaTier tier = simd::ActiveIsaTier();
+
+  // Multi-block blobs (> 256 KiB): compress independent blocks in parallel via persistent pool (LZR2).
+  if (src_len > kBlock) {
+    const size_t num_blocks = (src_len + kBlock - 1) / kBlock;
+    std::vector<std::string> blocks(num_blocks);
+    ParallelFor(num_blocks, [&](size_t bi) {
+      thread_local Search search;
+      thread_local Sequences found;
+      const size_t from = bi * kBlock;
+      const size_t bsz = std::min(kBlock, src_len - from);
+      std::string& dst = blocks[bi];
+      dst.reserve(bsz / 2 + 64);
+      dst.push_back(static_cast<char>(kSequences));
+      rans::PutVarint(bsz, &dst);
+      const size_t body = dst.size();
+      search.Start(data + from, bsz);
+      Recent recent;
+      found.Clear();
+      search.Run(0, bsz, &recent, &found);
+      found.Write(tier, &dst);
+      if (dst.size() - body >= bsz) {
+        dst.resize(body);
+        dst[0] = static_cast<char>(kStored);
+        dst.append(reinterpret_cast<const char*>(data + from), bsz);
+      }
+    });
+    size_t total_comp = 16 + num_blocks * 4;
+    for (const auto& b : blocks) total_comp += b.size();
+    if (total_comp >= src_len - src_len / 12) {
+      out->clear();
+      return false;
+    }
+    out->reserve(total_comp);
+    out->append(kMagicParallel, sizeof(kMagicParallel));
+    rans::PutVarint(src_len, out);
+    rans::PutVarint(num_blocks, out);
+    for (const auto& b : blocks) rans::PutVarint(b.size(), out);
+    for (const auto& b : blocks) out->append(b);
+    if (out->size() >= src_len - src_len / 12) {
+      out->clear();
+      return false;
+    }
+    return true;
+  }
+
+  // Single-block fast path (LZR1).
+  thread_local Search search;
+  thread_local Sequences found;
   out->reserve(src_len / 3 + 64);
   out->append(kMagic, sizeof(kMagic));
   rans::PutVarint(src_len, out);
   search.Start(data, src_len);
   Recent recent;
-  for (size_t from = 0; from < src_len; from += kBlock) {
-    const size_t to = std::min(from + kBlock, src_len);
-    const size_t start = out->size();
-    const Recent before = recent;
-    out->push_back(static_cast<char>(kSequences));
-    rans::PutVarint(to - from, out);
-    const size_t body = out->size();
-    found.Clear();
-    search.Run(from, to, &recent, &found);
-    found.Write(tier, out);
-    if (out->size() - body >= to - from) {
-      out->resize(body);
-      (*out)[start] = static_cast<char>(kStored);
-      out->append(reinterpret_cast<const char*>(data + from), to - from);
-      recent = before;
-    }
+  const size_t start = out->size();
+  out->push_back(static_cast<char>(kSequences));
+  rans::PutVarint(src_len, out);
+  const size_t body = out->size();
+  found.Clear();
+  search.Run(0, src_len, &recent, &found);
+  found.Write(tier, out);
+  if (out->size() - body >= src_len) {
+    out->resize(body);
+    (*out)[start] = static_cast<char>(kStored);
+    out->append(reinterpret_cast<const char*>(data), src_len);
   }
   if (out->size() >= src_len - src_len / 12) {
     out->clear();
@@ -594,7 +608,8 @@ bool Compress(const void* src, size_t src_len, std::string* out) {
 
 bool IsCompressed(const void* data, size_t len) noexcept {
   return len >= sizeof(kMagic) &&
-         std::memcmp(data, kMagic, sizeof(kMagic)) == 0;
+         (std::memcmp(data, kMagic, sizeof(kMagic)) == 0 ||
+          std::memcmp(data, kMagicParallel, sizeof(kMagicParallel)) == 0);
 }
 
 bool Decompress(const void* data, size_t len, std::string* out) {
@@ -603,6 +618,7 @@ bool Decompress(const void* data, size_t len, std::string* out) {
     return false;
   const auto* in = static_cast<const uint8_t*>(data);
   const uint8_t* const in_end = in + len;
+  const bool is_parallel = std::memcmp(data, kMagicParallel, sizeof(kMagicParallel)) == 0;
   in += sizeof(kMagic);
   uint64_t raw_size;
   if (!rans::TakeVarint(&in, in_end, &raw_size) || raw_size == 0 ||
@@ -610,12 +626,89 @@ bool Decompress(const void* data, size_t len, std::string* out) {
     return false;
   }
   const size_t size = static_cast<size_t>(raw_size);
-  bool ok = false;
-  out->resize_and_overwrite(size + rans::kSlack, [&](char* buf, size_t) {
-    ok = ReadBlocks(in, in_end, reinterpret_cast<uint8_t*>(buf), size);
-    return ok ? size : size_t{0};
+  if (!is_parallel) {
+    bool ok = false;
+    out->resize_and_overwrite(size + rans::kSlack, [&](char* buf, size_t) {
+      ok = ReadBlocks(in, in_end, reinterpret_cast<uint8_t*>(buf), size);
+      return ok ? size : size_t{0};
+    });
+    return ok;
+  }
+
+  // Parallel independent-block decode (LZR2).
+  uint64_t num_blocks_u64 = 0;
+  const size_t expected_blocks = (size + kBlock - 1) / kBlock;
+  if (!rans::TakeVarint(&in, in_end, &num_blocks_u64) ||
+      num_blocks_u64 != expected_blocks) {
+    return false;
+  }
+  const size_t num_blocks = static_cast<size_t>(num_blocks_u64);
+  std::vector<const uint8_t*> block_ptrs(num_blocks);
+  std::vector<size_t> block_lens(num_blocks);
+  uint64_t sum_comp = 0;
+  for (size_t i = 0; i < num_blocks; ++i) {
+    uint64_t blen = 0;
+    if (!rans::TakeVarint(&in, in_end, &blen) ||
+        blen > static_cast<uint64_t>(in_end - in) - sum_comp) {
+      return false;
+    }
+    block_lens[i] = static_cast<size_t>(blen);
+    sum_comp += blen;
+  }
+  if (sum_comp != static_cast<uint64_t>(in_end - in))
+    return false;
+  const uint8_t* cur = in;
+  for (size_t i = 0; i < num_blocks; ++i) {
+    block_ptrs[i] = cur;
+    cur += block_lens[i];
+  }
+
+  const simd::IsaTier tier = simd::ActiveIsaTier();
+  std::atomic<bool> all_ok{true};
+  out->resize_and_overwrite(size, [&](char* buf, size_t) {
+    auto* dst_base = reinterpret_cast<uint8_t*>(buf);
+    ParallelFor(num_blocks, [&](size_t bi) {
+      if (!all_ok.load(std::memory_order_relaxed))
+        return;
+      thread_local Streams streams;
+      thread_local std::vector<uint8_t> scratch;
+      const size_t raw_off = bi * kBlock;
+      const size_t raw_bsz = std::min(kBlock, size - raw_off);
+      if (scratch.size() < raw_bsz + rans::kSlack)
+        scratch.resize(raw_bsz + rans::kSlack);
+      const uint8_t* bp = block_ptrs[bi];
+      const uint8_t* bend = bp + block_lens[bi];
+      if (bp == bend) {
+        all_ok.store(false, std::memory_order_relaxed);
+        return;
+      }
+      const uint8_t kind = *bp++;
+      uint64_t bsize = 0;
+      if (!rans::TakeVarint(&bp, bend, &bsize) || bsize != raw_bsz) {
+        all_ok.store(false, std::memory_order_relaxed);
+        return;
+      }
+      if (kind == kStored) {
+        if (static_cast<size_t>(bend - bp) != raw_bsz) {
+          all_ok.store(false, std::memory_order_relaxed);
+          return;
+        }
+        std::memcpy(dst_base + raw_off, bp, raw_bsz);
+      } else if (kind == kSequences) {
+        Recent recent;
+        if (!ReadSequences(&bp, bend, tier, &streams, &recent,
+                           scratch.data(), 0, raw_bsz) || bp != bend) {
+          all_ok.store(false, std::memory_order_relaxed);
+          return;
+        }
+        std::memcpy(dst_base + raw_off, scratch.data(), raw_bsz);
+      } else {
+        all_ok.store(false, std::memory_order_relaxed);
+      }
+    });
+    return all_ok.load(std::memory_order_acquire) ? size : size_t{0};
   });
-  return ok;
+  return all_ok.load(std::memory_order_acquire);
 }
 
 }  // namespace shuriken::lz

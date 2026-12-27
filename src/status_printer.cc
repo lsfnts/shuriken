@@ -67,6 +67,9 @@ StatusPrinter::StatusPrinter(const BuildConfig& config)
   // Don't do anything fancy in verbose mode.
   if (config_.verbosity != BuildConfig::NORMAL)
     printer_.set_smart_terminal(false);
+  const char* no_prog = getenv("SHURIKEN_NO_PROGRESS");
+  const bool env_disabled = no_prog && no_prog[0] != '\0' && no_prog[0] != '0';
+  osc_progress_enabled_ = printer_.is_smart_terminal() && printer_.supports_color() && !env_disabled;
 
   if (config.progress_status_format) {
     // --status uses Shuriken-style variable expansion ($var / ${var}).
@@ -238,6 +241,7 @@ void StatusPrinter::BuildEdgeFinished(Edge* edge, int64_t start_time_millis,
 
   // Print the command that is spewing before printing its output.
   if (exit_code != ExitSuccess) {
+    has_failure_ = true;
     string outputs;
     for (vector<Node*>::const_iterator o = edge->outputs_.begin();
          o != edge->outputs_.end(); ++o)
@@ -288,11 +292,18 @@ void StatusPrinter::BuildStarted() {
   started_edges_ = 0;
   finished_edges_ = 0;
   running_edges_ = 0;
+  last_status_paint_ms_ = -kMinStatusPaintIntervalMs;
+  has_failure_ = false;
 }
 
 void StatusPrinter::BuildFinished() {
   printer_.SetConsoleLocked(false);
   printer_.PrintOnNewLine("");
+  if (osc_progress_enabled_) {
+    // Clear native terminal/taskbar progress (OSC 9;4;0 BEL).
+    fputs("\x1b]9;4;0\x07", stdout);
+    fflush(stdout);
+  }
 }
 
 string StatusPrinter::FormatProgressStatus(const char* progress_status_format,
@@ -521,7 +532,24 @@ void StatusPrinter::PrintStatus(const Edge* edge, int64_t time_millis) {
       || config_.verbosity == BuildConfig::NO_STATUS_UPDATE)
     return;
 
+  // Strict 4 Hz (250 ms) rate cap on smart-terminal status repaints (never throttles
+  // console edges, the final edge, non-TTY/verbose output, or first status).
+  const bool is_final = (total_edges_ > 0 && finished_edges_ >= total_edges_);
+  if (printer_.is_smart_terminal() && !edge->use_console() && !is_final &&
+      last_status_paint_ms_ >= 0 &&
+      (time_millis - last_status_paint_ms_) < kMinStatusPaintIntervalMs) {
+    return;
+  }
+  last_status_paint_ms_ = time_millis;
+
   RecalculateProgressPrediction();
+
+  if (osc_progress_enabled_ && total_edges_ > 0) {
+    int pct = (finished_edges_ * 100) / total_edges_;
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    fprintf(stdout, "\x1b]9;4;%d;%d\x07", has_failure_ ? 2 : 1, pct);
+  }
 
   bool force_full_command = config_.verbosity == BuildConfig::VERBOSE;
 

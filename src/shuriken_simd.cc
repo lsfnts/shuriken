@@ -903,4 +903,89 @@ const char* ParseHex64Fast(const char* p, const char* end, uint64_t* out) noexce
   return p;
 }
 
+size_t MatchLenScalar(const uint8_t* a, const uint8_t* b, size_t max_len) noexcept {
+  size_t i = 0;
+  while (i + 8 <= max_len) {
+    uint64_t va = ReadLE64(a + i);
+    uint64_t vb = ReadLE64(b + i);
+    uint64_t diff = va ^ vb;
+    if (diff != 0)
+      return i + static_cast<size_t>(std::countr_zero(diff) >> 3);
+    i += 8;
+  }
+  while (i < max_len && a[i] == b[i])
+    ++i;
+  return i;
+}
+
+#if SHURIKEN_ARCH_X86
+SHURIKEN_TARGET_SSE42
+static size_t MatchLenSSE42(const uint8_t* a, const uint8_t* b, size_t max_len) noexcept {
+  size_t i = 0;
+  while (i + 16 <= max_len) {
+    __m128i va = _mm_loadu_si128(reinterpret_cast<const __m128i*>(a + i));
+    __m128i vb = _mm_loadu_si128(reinterpret_cast<const __m128i*>(b + i));
+    uint32_t diff = static_cast<uint32_t>(_mm_movemask_epi8(_mm_cmpeq_epi8(va, vb))) ^ 0xFFFFU;
+    if (diff != 0)
+      return i + static_cast<size_t>(std::countr_zero(diff));
+    i += 16;
+  }
+  return i + MatchLenScalar(a + i, b + i, max_len - i);
+}
+
+SHURIKEN_TARGET_AVX2
+static size_t MatchLenAVX2(const uint8_t* a, const uint8_t* b, size_t max_len) noexcept {
+  size_t i = 0;
+  while (i + 32 <= max_len) {
+    __m256i va = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(a + i));
+    __m256i vb = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(b + i));
+    uint32_t diff = ~static_cast<uint32_t>(_mm256_movemask_epi8(_mm256_cmpeq_epi8(va, vb)));
+    if (diff != 0)
+      return i + static_cast<size_t>(std::countr_zero(diff));
+    i += 32;
+  }
+  return i + MatchLenSSE42(a + i, b + i, max_len - i);
+}
+
+#if defined(__AVX512BW__) || defined(_MSC_VER)
+SHURIKEN_TARGET_AVX512
+static size_t MatchLenAVX512(const uint8_t* a, const uint8_t* b, size_t max_len) noexcept {
+  size_t i = 0;
+  while (i + 64 <= max_len) {
+    __m512i va = _mm512_loadu_si512(reinterpret_cast<const void*>(a + i));
+    __m512i vb = _mm512_loadu_si512(reinterpret_cast<const void*>(b + i));
+    uint64_t diff = static_cast<uint64_t>(_mm512_cmpneq_epi8_mask(va, vb));
+    if (diff != 0)
+      return i + static_cast<size_t>(std::countr_zero(diff));
+    i += 64;
+  }
+  return i + MatchLenAVX2(a + i, b + i, max_len - i);
+}
+#endif
+#endif
+
+size_t MatchLen(const uint8_t* a, const uint8_t* b, size_t max_len) noexcept {
+  if (max_len < 16)
+    return MatchLenScalar(a, b, max_len);
+#if SHURIKEN_ARCH_X86
+  switch (ActiveIsaTier()) {
+#if defined(__AVX512BW__) || defined(_MSC_VER)
+    case IsaTier::AVX512:
+      if (max_len >= 64)
+        return MatchLenAVX512(a, b, max_len);
+      [[fallthrough]];
+#endif
+    case IsaTier::AVX2:
+      if (max_len >= 32)
+        return MatchLenAVX2(a, b, max_len);
+      [[fallthrough]];
+    case IsaTier::SSE42:
+      return MatchLenSSE42(a, b, max_len);
+    default:
+      break;
+  }
+#endif
+  return MatchLenScalar(a, b, max_len);
+}
+
 }  // namespace shuriken::simd
